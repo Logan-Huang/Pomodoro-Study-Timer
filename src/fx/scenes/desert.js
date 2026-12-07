@@ -1,5 +1,7 @@
-// Scene: Desert dusk (theme: sunset) — sculpted red-rock mesas and sweeping dunes under the real sky.
+// Scene: Desert dusk (theme: sunset) — stratified red-rock mesas and wind-shaped dunes under the real
+// sky; a low sun brings long shadows, glowing rims and dust in the air catching its light.
 // GLSL rules: GLSL ES 1.00, every helper in this file is prefixed "des_", entry point scene_desert(uv, sky).
+// The landscape is painted front to back (des_terrain); the scene's sky is only computed where it shows.
 // Rendered at full device resolution: every edge is anti-aliased against its true (slope-aware)
 // distance and fine detail (strata, cracks, ripples, cactus ribs) fades out before it gets sub-pixel.
 // Time of day: one key light (the shared sun by day, a crescent moon at night) with a colour, strength
@@ -20,6 +22,7 @@ float des_G;                              // sunrise / sunset warmth 0..1
 float des_N;                              // night-only sky objects (moon, milky way)
 float des_kI;                             // direct key light on the terrain (0 once the sun is down)
 float des_hi;                             // key height: 0 low and raking (backlit forms) .. 1 high (faces lit)
+float des_bsh;                            // strength of the near butte's long shadow (low sun only)
 float des_rim;                            // backlit rim-light strength
 float des_lr;                             // 0 light from the left .. 1 from the right (dune slopes)
 float des_ls;                             // -1 light from the left .. +1 from the right (sun / moon at infinity)
@@ -31,6 +34,9 @@ vec3 des_rimC;                            // rim light colour
 
 // Amber accent pushed slightly toward red, so darkened yellows (break palette) fall to amber, not olive.
 vec3 des_amber() { return u_a0 * vec3(1.0, 0.80, 0.66); }
+
+// Sand colour: rose-amber under the night palette, warm ochre-orange by day.
+vec3 des_sandAlb() { return mix(mix(vec3(0.86, 0.54, 0.36), u_a0, 0.12), mix(vec3(0.92, 0.43, 0.21), u_a0, 0.10), des_D); }
 
 // Violet night-sky light (the palette's shadow colour).
 vec3 des_skyL() { return mix(u_c3, u_c1, 0.4) + u_a2 * 0.06; }
@@ -63,7 +69,7 @@ vec4 des_clouds(vec2 p, float t) {
   vec4 acc = vec4(0.0);
   float dx = p.x - des_sunW.x;
   float nr = exp(-abs(dx) * 5.0);
-  vec3 body = mix(u_c1, u_a2, 0.2) * 0.45 + des_amb * 0.25;
+  vec3 body = mix(u_a1, u_a2, 0.3) * 0.42 + des_amb * 0.22;
   vec3 gold = mix(u_a0, vec3(1.0, 0.88, 0.66), 0.45);
   for (int i = 0; i < 2; i++) {
     float fi = float(i);
@@ -73,7 +79,7 @@ vec4 des_clouds(vec2 p, float t) {
     float th = (0.0095 - 0.0035 * fi) * smoothstep(0.25, 0.65, n) * (0.7 + 0.3 * m) * exp(-dx * dx / (0.05 - 0.02 * fi));
     float dy = p.y - (0.270 + 0.030 * fi + 0.0015 * (m - 0.5) + 0.015 * dx * (fi - 0.5));
     float thc = max(th, 1e-4);
-    float a = smoothstep(thc, thc * 0.15, abs(dy)) * smoothstep(0.0015, 0.004, th) * (0.75 - 0.15 * fi);
+    float a = smoothstep(thc, thc * 0.15, abs(dy)) * smoothstep(0.0015, 0.004, th) * (0.58 - 0.12 * fi);
     float under = smoothstep(thc * 0.2, -thc * 0.9, dy);
     vec3 c = mix(body, gold * 1.3, nr * 0.55) + gold * (0.10 + 1.1 * nr) * under;
     acc.rgb += (1.0 - acc.a) * a * c;
@@ -236,10 +242,11 @@ vec2 des_nearH(float x, out vec3 info) {
 }
 
 // Red-rock shading. Three light planes: the flank turned to the key light, the front face (lit only
-// by a high sun, otherwise in sky-fill shadow with warm bounce from the sand) and the flank turned
-// away. Beds with lit ledges and shadowed lips (buff and maroon beds show by day), blocky joints and
-// cracks, varnish streaks from the rim, a paler caprock, a talus apron with gullies, a crisp rim light,
-// haze and fog (dawn mist) pooled at the foot. sc = detail scale of the layer.
+// by a high sun, otherwise in cool sky-fill shadow warmed toward the foot by light bounced off the
+// sand) and the flank turned away. Formations stacked by height (ledgy shale, the massive sandstone
+// cliff, a paler caprock), beds with lit ledges and shadowed lips, blocky joints and cracks, varnish
+// streaks from the rim, a talus apron of red scree with gullies, a crisp rim light on the edges turned
+// toward the sun, haze and fog (dawn mist) pooled at the foot. sc = detail scale of the layer.
 vec3 des_rock(vec2 p, vec2 hs, vec3 info, float base, float strata, float sc, float haze, float dark, vec3 hz) {
   float px = des_px;
   float c = info.x;
@@ -264,7 +271,7 @@ vec3 des_rock(vec2 p, vec2 hs, vec3 info, float base, float strata, float sc, fl
   float bedPx = 1.0 / (strata * px);
   float h0 = hash11(id * 1.7 + 3.0);
   float hb = mix(h0, hash11(id * 1.7 + 4.7), smoothstep(1.0 - e, 1.0, fr));
-  float tone = 0.82 + 0.28 * hb;
+  float tone = 1.0;
   float lk = step(0.60, h0) * smoothstep(5.0, 12.0, bedPx);
   tone *= 1.0 + lk * ((0.34 - 0.12 * des_D) * smoothstep(1.0 - 2.5 * e, 1.0 - 0.6 * e, fr) - 0.30 * (1.0 - smoothstep(0.0, 3.0 * e, fr)));
 
@@ -304,36 +311,42 @@ vec3 des_rock(vec2 p, vec2 hs, vec3 info, float base, float strata, float sc, fl
   float tl = 0.30 + 0.16 * sc_n1(p.x * 30.0 * sc + c * 4.0);
   side *= 0.35 + 0.65 * smoothstep(tl - 3.0 * px / H, tl + 3.0 * px / H, yy);
 
-  // Albedo: palette-tinted red rock at night; sunlit sandstone by day with buff and maroon beds.
-  vec3 albN = mix(vec3(0.74, 0.33, 0.20), u_c1 * 2.2, 0.22);
-  albN = mix(albN, albN * vec3(0.86, 0.80, 0.92), step(0.7, hb));
-  vec3 albD = mix(vec3(0.86, 0.33, 0.15), u_a0 * 0.85, 0.08);
-  albD = mix(albD, vec3(0.92, 0.62, 0.40), step(0.80, hb) * 0.6) * (1.0 - 0.22 * step(hb, 0.16));
+  // Formations, bottom to top: ledgy red-brown shale over the talus (a few lighter bands), the massive
+  // orange-red sandstone cliff (its beds differ only subtly) and the paler caprock; the contact wanders
+  // a little. Night: the palette-tinted red rock, the shale a shade darker.
+  float zs = smoothstep(-2.0 * ey, 2.0 * ey, yy - 0.50 - 0.4 * (tl - 0.38));
+  tone *= mix(0.82 + 0.28 * hb, 0.93 + 0.10 * hb, zs);
+  vec3 albN = mix(vec3(0.74, 0.33, 0.20), u_c1 * 2.2, 0.22) * mix(0.80 + 0.14 * step(0.62, h0), 1.0, zs);
+  vec3 shale = mix(vec3(0.66, 0.26, 0.13), vec3(0.82, 0.42, 0.22), step(0.62, h0) * 0.7);
+  vec3 albD = mix(mix(shale, vec3(0.90, 0.33, 0.13), zs), u_a0 * 0.85, 0.06);
   vec3 alb = mix(albN, albD, des_D);
 
+  // Light: shade is cool sky fill, warmed toward the foot by light bounced off the sunlit sand; the
+  // front face takes a high sun, the flank turned to the light takes a low one.
   vec3 K = des_key * des_kI;
   float ao = 0.70 + 0.30 * smoothstep(0.1, 0.9, yy);
-  vec3 eS = des_amb * (0.55 + 0.30 * des_D) + K * (0.05 * (1.0 - yy) + 0.12 * des_D);
-  vec3 eF = eS + K * 0.42 * des_hi;
+  vec3 eS = des_amb * (0.55 + 0.30 * des_D) + K * 0.10 * des_D + des_sandAlb() * K * (0.12 + 0.24 * des_hi) * exp(-yy * 2.5);
+  vec3 eF = eS + K * 0.62 * des_hi;
   vec3 eL = eS * 0.5 + K * (0.30 + 0.48 * nr);
   vec3 E = mix(mix(eF, eS, away * (0.25 + 0.75 * des_hi)), eL, side);
-  vec3 capC = mix(alb, mix(vec3(0.62, 0.52, 0.50), vec3(0.88, 0.70, 0.54), des_D), 0.4);
+  vec3 capC = mix(alb, mix(vec3(0.62, 0.52, 0.50), vec3(0.90, 0.68, 0.50), des_D), 0.45);
   vec3 col = mix(alb * E, capC * (E * 1.05 + K * 0.25 * des_hi), cap) * tone * ao;
   col += K * edgeL * (0.03 + 0.20 * nr) * tone;
-  col += des_amb * 0.07 * des_D;                 // skylight scattered into the shade: blue-violet shadows by day
+  col += des_amb * (0.05 + 0.07 * des_D) * (1.0 - side) * (1.0 - 0.7 * des_hi * (1.0 - away));   // skylight in the shade: violet-blue shadows
   col *= 1.0 - 0.45 * lip;
 
-  vec3 tal = alb * (des_amb * 0.62 + K * (0.03 + 0.12 * nr * smoothstep(-0.2 * w - 0.01, 0.3 * w + 0.01, lx) + 0.40 * des_hi)) * rubble * (0.75 + 0.35 * yy / max(tt, 0.01));
+  vec3 talA = mix(albN * 0.9, mix(vec3(0.64, 0.27, 0.15), des_sandAlb(), 0.4), des_D);   // red scree and drifted sand
+  vec3 tal = talA * (des_amb * 0.56 + K * (0.03 + 0.12 * nr * smoothstep(-0.2 * w - 0.01, 0.3 * w + 0.01, lx) + 0.52 * des_hi)) * rubble * (0.75 + 0.35 * yy / max(tt, 0.01));
   col = mix(tal, col, cliff);
   col *= 1.0 - 0.35 * exp(-abs(yy - tt) / (3.0 * ey)) * smoothstep(0.02, 0.2, yy);
   col *= dark;
 
-  // Rim light: a crisp line along cliffs and caprock, strongest on edges facing the light.
-  float rimK = smoothstep(base + H * 0.30, base + H * 0.62, hs.x) * (0.35 + 0.65 * smoothstep(-w, w * 0.4 + 0.01, lx));
-  col += des_rimC * (exp(-dp / (1.2 * px)) * 0.9 * (0.3 + 0.7 * ny) + exp(-dp / (7.0 * px)) * 0.2 * ny * ny) * (0.05 + 0.75 * nr) * rimK * des_rim;
+  // Rim light: a crisp line along cliffs and caprock, strongest on the edges turned toward the sun.
+  float rimK = smoothstep(base + H * 0.30, base + H * 0.62, hs.x) * (0.35 + 0.65 * smoothstep(-w, w * 0.4 + 0.01, dxm * clamp((des_sun.x - c) * 4.0, -1.0, 1.0)));
+  col += des_rimC * (exp(-dp / (1.2 * px)) * 0.9 * (0.4 + 0.6 * ny) + exp(-dp / (7.0 * px)) * 0.22 * ny) * (0.05 + 0.90 * nr) * rimK * des_rim;
 
   float ground = smoothstep(base + 0.004, base - 0.004, p.y);
-  col = mix(col, mix(vec3(0.84, 0.52, 0.34), vec3(0.88, 0.52, 0.30), des_D) * (des_amb * (0.30 + 0.28 * des_D) + K * (0.06 + 0.40 * des_hi + 0.18 * des_D)) * dark, ground);
+  col = mix(col, des_sandAlb() * (des_amb * (0.30 + 0.28 * des_D) + K * (0.06 + 0.40 * des_hi + 0.18 * des_D)) * dark, ground);
   float fog = smoothstep(base + 0.05, base - 0.01, p.y) * (0.12 + 0.28 * sc_n1(p.x * 2.2 + u_time * 0.035 + base * 40.0)) * (1.0 + 1.5 * des_G * u_dawn - 0.8 * des_D);
   return mix(col, hz, clamp(haze + (1.0 - haze) * fog, 0.0, 1.0));
 }
@@ -359,46 +372,76 @@ float des_dune(float x, float freq, float seed, float amp) {
 float des_h2(float x) { return 0.020 + 0.060 * smoothstep(0.2, 0.95, abs(x + 0.05)) + 0.008 * sc_n1(x * 3.0 + 2.0) + des_dune(x, 1.3, 0.35, 0.05); }
 float des_h1(float x) { return 0.118 + 0.045 * smoothstep(0.1, 0.85, abs(x)) + 0.008 * sc_n1(x * 2.3 + 5.0) + des_dune(x, 2.1, 1.7, 0.034); }
 
-// Dune field below the silhouette h: shadowed slip faces and lit windward slopes (swapped when the
-// light comes from the left; a high sun lights both) split by crisp crest lines that sweep toward the
-// viewer, a knife-edge highlight on each crest, wind ripples whose spacing opens up toward the viewer,
-// and drifting cloud shadows by day.
-vec3 des_sand(vec2 p, float h, float freq, float seed, float ripK, float ripAmt, float haze, vec3 hz) {
+// Direct light on one dune period (crest at cp; on = 0 slip face .. 1 windward slope). The face turned
+// to a low light grades from a bright crest to a dimmer trough while the other lies in shade (a low
+// light from the left catches the slip faces and the flattening troughs); a high sun lights both
+// faces, the steep slip face brightest when it is turned toward the sun.
+float des_face(float f, float cp, float on) {
+  float g = clamp((f - cp) / (1.0 - cp), 0.0, 1.0);
+  float st = clamp(f / cp, 0.0, 1.0);
+  float kR = on * (0.30 + 0.70 * pow(1.0 - g, 0.7));
+  float kL = mix(0.40 + 0.60 * st, 0.06 + 0.32 * g * g, on);
+  float kH = mix(mix(0.82 + 0.18 * st, 0.48 + 0.10 * st, des_lr), mix(0.42 + 0.28 * g, 0.80 + 0.20 * (1.0 - g), des_lr), on);
+  return mix(mix(kL, kR, des_lr), kH, des_hi);
+}
+
+// The near butte's shadow on the ground in front of it while the sun is low: a long wedge running back
+// toward the viewer, away from the point on the horizon under the sun, its edges softening with
+// distance from the butte. p = a ground layer's coords. Returns 0..1.
+float des_bshadow(vec2 p) {
+  float k = (des_HZ - 0.128) / max(des_HZ - p.y, 0.02);
+  float xb = des_sunW.x + (p.x - des_sunW.x) * k;
+  float pen = 0.003 + 0.05 * (1.0 - min(k, 1.0));
+  float cn = des_gap - 0.36;
+  return smoothstep(0.066 + pen, 0.066 - pen, abs(xb - cn)) * des_bsh * smoothstep(0.75, 0.45, abs(cn - des_sunW.x));
+}
+
+// Dune field below the silhouette h. Crest lines leave the silhouette's peaks and sweep toward the
+// viewer in slow S-bends, each splitting a steep slip face (left) from a long windward slope (right);
+// a low sun from the right throws each crest's shadow on across the trough beyond; broad undulations,
+// wind ripples raked by a low light (faint under a high sun, fading out before they get too fine),
+// a thin glint along each crest, a rim of light along the silhouette and drifting cloud shadows by day.
+// shd = the near butte's long shadow over this pixel (0..1).
+vec3 des_sand(vec2 p, float h, float freq, float seed, float ripK, float ripAmt, float haze, vec3 hz, float shd) {
   float px = des_px;
   float d = max(h - p.y, 0.0);
-  float dsk = 1.1 + 14.0 * d;
-  float s = (p.x - (d * 1.1 + d * d * 7.0)) * freq + seed;
+  float ph0 = d * 26.0 + p.x * 2.1 + seed * 3.0;
+  float bend = 0.024 * min(d * 30.0, 1.0);
+  float dsk = 1.1 + 14.0 * d + bend * 26.0 * cos(ph0);
+  float s = (p.x - d * 1.1 - d * d * 7.0 - bend * sin(ph0)) * freq + seed;
   float cell = floor(s);
   float f = fract(s);
   float cp = des_cp(cell, seed);
-  float e = px * freq * sqrt(1.0 + dsk * dsk) * 1.1;
-  float g = clamp((f - cp) / (1.0 - cp), 0.0, 1.0);
+  float e = px * freq * sqrt(1.0 + dsk * dsk);
   float on = smoothstep(cp - e, cp + e, f);
-  float lit = mix((1.0 - on) * 0.75, on * pow(1.0 - g, 0.8), des_lr);
+  float kd = des_face(f, cp, on);
+  float Ls = 0.36 * (1.0 - des_hi) * des_lr * (0.6 + 0.8 * sc_n1(d * 34.0 + cell * 5.7));
+  kd *= 1.0 - smoothstep(1.0 - Ls - 2.0 * e, 1.0 - Ls + 2.0 * e, f) * on * min(Ls / (6.0 * e), 1.0);
   float nr = mix(exp(-abs(p.x - des_sun.x) * 1.1), 1.0, des_hi * 0.8);
 
-  vec3 alb = mix(mix(vec3(0.86, 0.54, 0.36), u_a0, 0.12), mix(vec3(0.86, 0.48, 0.28), u_a0, 0.08), des_D);
-  float cs = smoothstep(0.52, 0.72, vnoise(vec2(p.x * 2.4 - u_time * 0.004, p.y * 16.0 + seed)));
-  vec3 K = des_key * des_kI * (1.0 - 0.6 * cs * des_D);
-  vec3 col = alb * des_amb * (0.26 + 0.22 * exp(-d / 0.025) + 0.28 * des_D);
-  col += des_amb * 0.06 * des_D * (1.0 - lit);
-  col += alb * K * (lit * (0.16 + 0.32 * nr) + des_hi * (0.30 + 0.22 * on) + alb * 0.22 * des_D);
+  vec3 alb = des_sandAlb();
+  float cs = smoothstep(0.56, 0.80, vnoise(vec2(p.x * 2.4 - u_time * 0.004, p.y * 16.0 + seed)));
+  vec3 K = des_key * des_kI * (1.0 - 0.45 * cs * des_D) * (1.0 - shd);
+  float und = 0.93 + 0.14 * sc_n1(s * 1.7 + d * 9.0);
+  vec3 col = alb * (des_amb * (0.30 + 0.22 * exp(-d / 0.025) + 0.42 * des_D) + K * kd * (0.40 + 0.50 * nr)) * und;
+  col += (alb * alb * K * 0.10 + des_amb * (0.05 + 0.08 * des_D + 0.07 * des_G)) * (1.0 - kd);
 
-  // Wind ripples: asymmetric (soft stoss, crisp lee edge), curving with the dune.
-  float ph = ripK * log(1.0 + d * 12.0) / 12.0 + 0.45 * sc_n1(p.x * 26.0 + cell * 4.0) + 1.8 * (f - cp);
-  float perPx = (1.0 + d * 12.0) / (ripK * px);
+  // Wind ripples: a gentle stoss rise and a quicker lee fall, bending with the dune.
+  float rq = 1.0 + d * 12.0;
+  float ph = ripK * log(rq) / 12.0 + 0.55 * sc_n1(p.x * 22.0 + cell * 4.0) + 1.6 * (f - cp);
+  float perPx = rq / (ripK * px);
   float r = fract(ph);
-  float rip = smoothstep(0.0, 1.6 / perPx, r) * (1.0 - r) - 0.45;
-  col *= 1.0 + ripAmt * rip * smoothstep(3.5, 8.0, perPx) * (0.5 + 0.5 * lit);
+  float rip = smoothstep(0.0, 0.72, r) * (1.0 - smoothstep(0.72, 1.0, r)) - 0.5;
+  col *= 1.0 + ripAmt * rip * smoothstep(5.0, 10.0, perPx) * (0.25 + 0.75 * kd) * (1.0 - 0.55 * des_hi);
 
-  float rk = 0.3 + 0.7 * des_rim;
-  col += K * on * exp(-max(f - cp, 0.0) / (e * 1.3)) * (0.05 + 0.30 * nr) * rk;
-  col += des_rimC * (exp(-d / (1.2 * px)) * 0.8 + exp(-d / (8.0 * px)) * 0.15) * (0.04 + 0.30 * nr) * des_rim;
+  float rk = (0.3 + 0.7 * des_rim) * (1.0 - 0.7 * des_hi);
+  col += K * exp(-abs(f - cp) / (e * 1.3)) * (0.04 + 0.26 * nr) * rk;
+  col += des_rimC * (exp(-d / (1.2 * px)) * 0.8 + exp(-d / (8.0 * px)) * 0.15) * (0.04 + 0.30 * nr) * des_rim * (1.0 - shd);
   return mix(col, hz, haze);
 }
 
-// Distant low dunes on the valley floor: lit and shadowed faces split by crisp crests, a glint on each
-// crest (ripples and cloud shadows would be sub-pixel out there).
+// Distant low dunes on the valley floor: the same faces and crest glints (ripples and cloud shadows
+// would be sub-pixel out there).
 vec3 des_sandF(vec2 p, float h, float haze, vec3 hz) {
   float d = max(h - p.y, 0.0);
   float s = (p.x - d * 1.1) * 3.4 + 4.3;
@@ -406,10 +449,12 @@ vec3 des_sandF(vec2 p, float h, float haze, vec3 hz) {
   float f = fract(s);
   float cp = des_cp(cell, 4.3);
   float on = smoothstep(cp - des_px * 7.0, cp + des_px * 7.0, f);
-  float lit = mix((1.0 - on) * 0.75, on * (1.0 - 0.6 * (f - cp) / (1.0 - cp)), des_lr);
+  float kd = des_face(f, cp, on);
   float nr = mix(exp(-abs(p.x - des_sun.x) * 1.1), 1.0, des_hi * 0.8);
-  vec3 alb = mix(mix(vec3(0.86, 0.54, 0.36), u_a0, 0.12), mix(vec3(0.86, 0.48, 0.28), u_a0, 0.08), des_D);
-  vec3 col = alb * (des_amb * (0.26 + 0.22 * exp(-d / 0.025) + 0.28 * des_D) + des_key * des_kI * (lit * (0.16 + 0.32 * nr) + des_hi * (0.30 + 0.22 * on) + 0.19 * des_D));
+  vec3 K = des_key * des_kI;
+  vec3 alb = des_sandAlb();
+  vec3 col = alb * (des_amb * (0.30 + 0.22 * exp(-d / 0.025) + 0.42 * des_D) + K * kd * (0.40 + 0.50 * nr));
+  col += (alb * alb * K * 0.10 + des_amb * (0.05 + 0.08 * des_D + 0.07 * des_G)) * (1.0 - kd);
   col += des_rimC * exp(-d / (1.2 * des_px)) * (0.04 + 0.30 * nr) * des_rim * 0.8;
   return mix(col, hz, haze);
 }
@@ -459,24 +504,25 @@ vec4 des_cactus(vec2 p, vec2 b, float H, float seed, float rimK) {
   float sv = max(v.x * ls, 0.0);
   float diff = clamp(0.55 + 0.60 * v.x * ls, 0.0, 1.0);
   // High sun: wraps round the facing side. Low sun / moon: a lit crescent on the side toward it.
-  vec3 E = des_amb * (0.85 + 0.25 * v.y) + des_key * des_kI * (des_hi * diff * 0.75 + (1.0 - des_hi) * (smoothstep(0.45, 0.95, sv) * 0.55 + 0.05));
-  vec3 col = mix(vec3(0.21, 0.34, 0.21), vec3(0.36, 0.50, 0.32), des_D) * E * (1.0 + (0.10 + 0.25 * sv + 0.45 * des_D) * ribs);
-  float rim = pow(min(sv, 1.0), 4.0) * (0.7 + 0.3 * cos(asin(min(sv, 1.0)) * 11.0 + seed) * smoothstep(4.0, 10.0, rPx));
-  col += des_rimC * rim * 0.75 * rimK * des_rim;
-  col += des_amb * 0.14 * pow(max(v.y, 0.0), 4.0);
+  vec3 E = des_amb * (0.85 + 0.25 * v.y) + des_key * des_kI * (des_hi * diff * 0.75 + (1.0 - des_hi) * (smoothstep(0.30, 0.95, sv) * 0.70 + 0.05));
+  vec3 col = mix(vec3(0.20, 0.32, 0.25), vec3(0.40, 0.49, 0.31), des_D) * E * (1.0 + (0.10 + 0.25 * sv + 0.45 * des_D) * ribs);
+  col += des_sandAlb() * des_key * des_kI * 0.05 * smoothstep(0.3, -0.9, v.y);   // warm light bounced up off the sand
+  float rim = pow(min(sv, 1.0), 2.5) * (0.7 + 0.3 * cos(asin(min(sv, 1.0)) * 11.0 + seed) * smoothstep(4.0, 10.0, rPx));
+  col += des_rimC * rim * 0.85 * rimK * des_rim;
+  col += des_amb * (0.14 * pow(max(v.y, 0.0), 4.0) + 0.04 * des_G);
   float halo = exp(-max(s.z, 0.0) / (0.9 * px)) * (1.0 - cov) * pow(max(n.x * ls, 0.0), 2.0) * rimK * 0.45 * des_rim;
   return vec4(col * cov + des_rimC * halo, cov);
 }
 
-// Desert scrub (creosote, brittlebush) dotted over a dune face below its crest line h: small domed,
-// knobbly clumps sitting on the sand, lit on top, with a soft shadow on the side away from the light.
-// k = clumps per world unit (the face is foreshortened, so cells are flatter than wide).
+// Desert scrub (creosote, brittlebush) in a few loose patches over a dune face below its crest line h:
+// small domed, knobbly clumps sitting on the sand, lit on top, with a soft shadow on the side away
+// from the light. k = clumps per world unit (the face is foreshortened, so cells are flatter than wide).
 vec3 des_scrub(vec3 col, vec2 p, float h, float k, float seed) {
   float d = h - p.y;
   vec2 g = vec2(p.x * k, d * k * 1.8);
   vec2 id = floor(g);
   float r = hash21(id + seed);
-  if (r > 0.24 || d < 0.004) return col;
+  if (r > 0.26 * smoothstep(0.40, 0.75, sc_n1(id.x / k * 3.1 + seed * 7.0)) || d < 0.004) return col;
   vec2 c = (id + vec2(0.3 + 0.4 * hash21(id + seed + 1.7), 0.62)) / vec2(k, k * 1.8);
   float R = (0.10 + 0.14 * hash21(id + seed + 5.3)) / k * (0.8 + 4.0 * d);
   vec2 q = vec2(p.x - c.x, c.y - d);
@@ -485,8 +531,8 @@ vec3 des_scrub(vec3 col, vec2 p, float h, float k, float seed) {
   float sd = max(length(vec2(q.x, max(q.y, 0.0) * 1.35)) - bump, -q.y - R * 0.25);
   float cov = smoothstep(px, -px, sd);
   float sh = smoothstep(R * 1.3, R * 0.5, length(vec2(q.x + (des_lr * 2.0 - 1.0) * R * 1.1, (q.y + R * 0.2) * 3.2))) * (1.0 - cov);
-  vec3 bc = mix(vec3(0.34, 0.26, 0.22), mix(vec3(0.42, 0.40, 0.26), vec3(0.46, 0.36, 0.24), step(0.5, fract(r * 13.0))), des_D);
-  vec3 bush = bc * (des_amb * 0.75 + des_key * des_kI * (0.25 + 0.45 * des_hi) * smoothstep(-0.6, 1.0, q.y / R + q.x / R * (des_lr * 2.0 - 1.0) * 0.6));
+  vec3 bc = mix(vec3(0.34, 0.26, 0.22), mix(vec3(0.50, 0.50, 0.30), vec3(0.58, 0.46, 0.28), step(0.5, fract(r * 13.0))), des_D);
+  vec3 bush = bc * (des_amb * 0.75 + des_key * des_kI * (0.25 + 0.60 * des_hi) * smoothstep(-0.6, 1.0, q.y / R + q.x / R * (des_lr * 2.0 - 1.0) * 0.6));
   return mix(col * (1.0 - 0.35 * sh * (0.4 + 0.6 * des_kI)), bush, cov);
 }
 
@@ -538,6 +584,167 @@ vec4 des_camp(vec2 p, float h, float t, float lights, out vec3 glow) {
   return acc;
 }
 
+// The landscape, front to back: accumulates premultiplied colour into acc; rem = how much sky still shows.
+void des_terrain(vec2 uv, vec2 pF, vec2 rv, float t, float aa, float asp, inout vec3 acc, inout float rem) {
+  // Haze: the palette's dusk haze at night / twilight, the real horizon sky (with a little warm dust)
+  // by day, so distant rock turns sky-blue rather than grey.
+  vec3 hz = des_glow(vec2(pF.x, max(pF.y, des_HZ)), 0.12) * 0.55;
+  hz += mix(mix(u_c3, u_c1, 0.5) * 0.22, mix(des_tex(vec2(uv.x, des_HZ + 0.03)), vec3(0.86, 0.64, 0.50), 0.22) * 0.88, des_D);
+  // Dust in the air lit by a low sun: a hot amber veil gathered round the sun, rose light away from it,
+  // drifting in slow horizontal streaks. Each layer adds it in proportion to its depth (ins * weight).
+  vec3 ins = vec3(0.0);
+  if (des_G > 0.01) {
+    float drift = 0.55 + 0.45 * vnoise(vec2(pF.x * 2.6 - t * 0.005, pF.y * 48.0 + 3.0));
+    ins = (mix(des_amber(), vec3(1.0, 0.78, 0.50), 0.4) * exp(-length(rv * vec2(0.55, 1.0)) / 0.30) * 0.52 * des_gc
+        + mix(u_a1, u_a2, 0.4) * 0.05) * des_G * drift;
+  }
+
+  float cov;
+  vec3 col;
+
+  // ---- foreground dune + big saguaro (depth 1.0)
+  vec2 p2 = sc_world(uv, 1.0);
+  float h2 = des_h2(p2.x);
+  float cx = max(-0.76, -0.5 * asp + 0.10);
+  if (abs(p2.x - cx) < 0.08 && p2.y < 0.36) {
+    vec4 cc = des_cactus(p2, vec2(cx, des_h2(cx) - 0.012), 0.27, 3.0, 0.6);
+    float clip = smoothstep(h2 - 0.012 - aa, h2 - 0.012 + aa, p2.y);
+    acc += rem * cc.rgb * clip;
+    rem *= 1.0 - cc.a * clip;
+  }
+  cov = sc_below(p2.y, h2);
+  if (cov > 0.0) {
+    col = des_sand(p2, h2, 1.3, 0.35, 95.0, 0.32, 0.03, hz, des_bsh > 0.01 ? des_bshadow(p2) : 0.0) * mix(0.60, 0.72, des_D);
+    acc += rem * cov * (col + ins * 0.2);
+    rem *= 1.0 - cov;
+    if (rem < 0.004) return;
+  }
+
+  // ---- mid dunes + two smaller saguaros (depth 0.72)
+  vec2 p1 = sc_world(uv, 0.72);
+  if (p1.y < 0.30) {
+    float h1 = des_h1(p1.x);
+    if (abs(p1.x + 0.345) < 0.075) {
+      vec3 fg;
+      vec4 cp = des_camp(p1, h1, t, sc_lights(), fg);
+      float clipc = smoothstep(h1 - 0.004 - aa, h1 - 0.004 + aa, p1.y);
+      acc += rem * (cp.rgb * clipc + fg);
+      rem *= 1.0 - cp.a * clipc;
+    }
+    if (abs(p1.x + 0.535) < 0.09) {
+      float big = step(p1.x, -0.535);
+      float cx1 = mix(-0.47, -0.60, big);
+      float cH = mix(0.068, 0.105, big);
+      vec4 c1 = des_cactus(p1, vec2(cx1, mix(0.1513, 0.1746, big)), cH, mix(11.0, 7.0, big), 0.75);   // des_h1(cx1) - sink
+      float clip1 = smoothstep(h1 - 0.006 - aa, h1 - 0.006 + aa, p1.y);
+      acc += rem * c1.rgb * clip1;
+      rem *= 1.0 - c1.a * clip1;
+    }
+    cov = sc_below(p1.y, h1);
+    if (cov > 0.0) {
+      col = des_scrub(des_sand(p1, h1, 2.1, 1.7, 140.0, 0.22, 0.14 - 0.06 * des_D, hz, des_bsh > 0.01 ? des_bshadow(p1) : 0.0) * mix(0.76, 0.88, des_D), p1, h1, 26.0, 3.0);
+      acc += rem * cov * (col + ins * 0.45);
+      rem *= 1.0 - cov;
+      if (rem < 0.004) return;
+    }
+  }
+
+  // ---- rock layers: near mesas (depth 0.5) and mid mesas and buttes (depth 0.3). Only the frontmost
+  // rock layer at a pixel gets the full rock shading (one call keeps the program small); where a near
+  // edge's anti-aliasing fringe overlaps a mid mesa, that 1-2 px sliver uses the mid layer's flat tone.
+  vec2 pn = sc_world(uv, 0.5);
+  vec2 pm = sc_world(uv, 0.3);
+  vec3 infoN = vec3(0.0, 0.1, 0.1);
+  vec3 infoM = infoN;
+  vec2 hn = vec2(0.0);
+  vec2 hm = vec2(0.0);
+  float covN = 0.0;
+  float covM = 0.0;
+  if (pn.y < 0.45) {
+    hn = des_nearH(pn.x, infoN);
+    covN = smoothstep(aa, -aa, (pn.y - hn.x) * inversesqrt(1.0 + hn.y * hn.y));
+  }
+  if (pm.y < 0.38 && covN < 0.999) {
+    hm = des_midH(pm.x, infoM);
+    covM = smoothstep(aa, -aa, (pm.y - hm.x) * inversesqrt(1.0 + hm.y * hm.y));
+  }
+  vec3 rock = vec3(0.0);
+  if (covN + covM > 0.0) {
+    bool nh = covN > 0.0;
+    rock = des_rock(nh ? pn : pm, nh ? hn : hm, nh ? infoN : infoM, nh ? 0.128 : 0.198, nh ? 24.0 : 34.0, nh ? 1.0 : 1.6,
+                    nh ? 0.10 : 0.34 - 0.12 * des_G - 0.21 * des_D, nh ? mix(0.62, 0.90, max(des_D, des_G)) : 1.0, hz);
+  }
+  if (covN > 0.0) {
+    acc += rem * covN * (rock + ins * 0.6);
+    rem *= 1.0 - covN;
+    if (rem < 0.004) return;
+  }
+
+  // ---- distant low dune field on the valley floor (depth 0.42)
+  vec2 p0 = sc_world(uv, 0.42);
+  if (p0.y < 0.21) {
+    float h0 = 0.163 + 0.012 * smoothstep(0.1, 0.7, abs(p0.x)) + des_dune(p0.x, 3.4, 4.3, 0.017);
+    cov = sc_below(p0.y, h0);
+    if (cov > 0.0) {
+      col = des_sandF(p0, h0, 0.34 - 0.20 * des_D, hz) * mix(0.88, 0.95, des_D);
+      acc += rem * cov * (col + ins * 0.8);
+      rem *= 1.0 - cov;
+      if (rem < 0.004) return;
+    }
+  }
+
+  // ---- a dust devil spinning up now and then on hot afternoons (between the valley dunes and mesas)
+  float dv = des_D * (1.0 - des_G) * smoothstep(0.2, 0.8, sin(t * 0.045));
+  if (dv > 0.01 && p0.y > 0.17 && p0.y < 0.29) {
+    vec4 dd = des_devil(p0, t) * dv;
+    acc += rem * dd.rgb;
+    rem *= 1.0 - dd.a;
+  }
+
+  // ---- mid mesas and buttes (depth 0.3)
+  if (covM > 0.0) {
+    col = covN > 0.0 ? mix(vec3(0.74, 0.36, 0.22) * (des_amb * 0.6 + des_key * des_kI * (0.12 + 0.3 * des_hi)), hz, 0.34) : rock;
+    acc += rem * covM * (col + ins * 0.9);
+    rem *= 1.0 - covM;
+    if (rem < 0.004) return;
+  }
+
+  // ---- far plateaus on the horizon (depth 0.1), with a heat-shimmer mirage along the floor
+  if (pF.y < 0.30) {
+    float shm = smoothstep(des_HZ + 0.012, des_HZ + 0.002, pF.y) * smoothstep(des_HZ - 0.03, des_HZ - 0.005, pF.y);
+    vec2 pW = vec2(pF.x + shm * (0.0008 + 0.0014 * des_D) * sin(pF.y * 260.0 - t * 1.3 + 5.0 * sc_n1(pF.x * 6.0 + t * 0.12)), pF.y);
+    vec2 hf = des_farH(pW.x);
+    cov = smoothstep(aa, -aa, (pW.y - hf.x) * inversesqrt(1.0 + hf.y * hf.y));
+    if (cov > 0.0) {
+      float fny = inversesqrt(1.0 + hf.y * hf.y);
+      float df = max(hf.x - pW.y, 0.0) * fny;
+      float nr = mix(0.25, exp(-abs(pW.x - des_sunW.x) * 2.0), des_gc);
+      // Plateaus melt into the haze; below the horizon the valley floor warms toward sunlit sand,
+      // streaked by distant dune rows.
+      float fl = smoothstep(des_HZ - 0.002, des_HZ - 0.035, pW.y);
+      vec3 farN = mix(u_c2, u_c3, 0.5) * 0.3;
+      vec3 farD = mix(vec3(0.66, 0.42, 0.36), des_sandAlb() * (0.9 + 0.1 * sin(pW.y * 700.0 + 6.0 * sc_n1(pW.x * 9.0))), fl)
+                * (des_amb * 0.8 + des_key * des_kI * (0.12 + 0.42 * des_hi));
+      col = mix(mix(farN, farD, des_D), hz, (0.62 - 0.12 * des_D) * (1.0 - 0.7 * fl * des_D));
+      col += mix(u_a0, vec3(1.0, 0.9, 0.7), 0.4) * (exp(-df / (1.2 * des_px)) * 0.8 * (0.15 + 0.85 * fny) + exp(-df / 0.003) * 0.3 * fny * fny) * (0.06 + 1.1 * nr) * des_rim * (1.0 - 0.6 * des_D);
+      // A road winding across the valley floor and a car crawling along it: a sun glint by day,
+      // headlights from dusk, and a dust plume trailing behind it in the heat.
+      float ry = des_HZ - 0.017 + 0.003 * sin(pW.x * 1.1 + 1.0);
+      col *= 1.0 - 0.14 * des_D * smoothstep(1.3 * des_px, 0.4 * des_px, abs(pW.y - ry));
+      vec2 cq = pW - vec2(mod(t * 0.011, 3.2) - 1.6, ry + 0.0012);
+      float pl = exp(cq.x / 0.05) * step(cq.x, 0.0) * exp(-pow((cq.y - 0.0025) / (0.0015 - cq.x * 0.07), 2.0));
+      col = mix(col, vec3(0.92, 0.74, 0.56) * (des_amb * 0.6 + des_key * des_kI * 0.5), pl * 0.55 * des_D);
+      col += vec3(1.0, 0.86, 0.62) * (smoothstep(1.8 * des_px, 0.3 * des_px, length(cq)) * (1.6 * sc_lights() + 0.7 * des_D)
+                                      + exp(-length(cq * vec2(0.35, 1.5)) / 0.004) * 0.22 * sc_lights());
+      float mir = exp(-max(des_HZ - pW.y, 0.0) / 0.006) * smoothstep(des_HZ + 0.004, des_HZ - 0.002, pW.y);
+      col += hz * mir * (0.25 + 0.15 * des_D) * (0.8 + 0.2 * sin(pW.y * 900.0 + t * 1.1));
+      acc += rem * cov * (col + ins);
+      rem *= 1.0 - cov;
+    }
+  }
+
+}
+
 vec3 scene_desert(vec2 uv, vec3 sky) {
   float t = u_time;
   float aa = sc_aa();
@@ -561,6 +768,7 @@ vec3 scene_desert(vec2 uv, vec3 sky) {
   des_lr = clamp(0.5 + des_sun.x * 0.9, 0.0, 1.0);
   des_ls = clamp(des_sun.x * 3.0, -1.0, 1.0);
   des_gc = smoothstep(-0.45, -0.08, el);
+  des_bsh = smoothstep(-0.06, 0.02, el) * (1.0 - smoothstep(0.12, 0.40, el)) * 0.75;
   des_gI = mix(0.55, 1.25, des_G) * (1.0 - des_D * (1.0 - des_G));
   // Key: violet-silver moonlight · hot white sun · molten orange at sunset (rosier gold at sunrise).
   vec3 kN = mix(vec3(0.72, 0.74, 1.0), des_amber(), 0.45) * 1.05;
@@ -572,6 +780,15 @@ vec3 scene_desert(vec2 uv, vec3 sky) {
   des_rimC = mix(mix(u_a0, vec3(1.0, 0.9, 0.75), 0.3), vec3(0.80, 0.80, 1.0), des_N * 0.35);
 
   vec2 pF = sc_world(uv, 0.1);
+  vec2 rv = pF - des_sunW;
+  vec3 acc = vec3(0.0);
+  float rem = 1.0;
+  if (uv.y < 0.47) {
+    des_terrain(uv, pF, rv, t, aa, asp, acc, rem);
+    if (rem < 0.004) return acc;
+  }
+
+  // ---- sky (only where the terrain leaves it visible)
   // Smooth the faint aurora's fine vertical striations into a soft glow (they read as streaks over the
   // desert sky); only at night, when there is aurora. Offsets in world units (same on every aspect).
   vec3 t0 = des_tex(uv);
@@ -626,13 +843,16 @@ vec3 scene_desert(vec2 uv, vec3 sky) {
       float al = dot(o, vec2(0.80, 0.60));
       float ac = dot(o, vec2(-0.60, 0.80)) + 0.03 * sin(al * 3.1 + 1.0);
       float wb = 0.08 + 0.03 * al;
-      float band = exp(-ac * ac / (wb * wb)) * smoothstep(0.30, 0.52, pF.y) * smoothstep(0.20, 0.46, length(pF - vec2(0.0, 0.54))) * des_N;
+      float band = exp(-ac * ac / (wb * wb)) * smoothstep(0.27, 0.48, pF.y) * smoothstep(0.20, 0.46, length(pF - vec2(0.0, 0.54))) * des_N;
       if (band > 0.01) {
         float n = vnoise(vec2(al * 8.0, ac * 14.0) + 3.0);
         float n2 = vnoise(vec2(al * 21.0, ac * 30.0) + 11.0);
         float dust = smoothstep(0.35, 0.72, n * 0.6 + n2 * 0.4) * exp(-pow((ac - 0.01) / (wb * 0.45), 2.0));
-        float glow = band * (0.5 + 0.5 * n) * (1.0 - 0.8 * dust);
-        skyG += mix(vec3(0.80, 0.78, 0.95), u_a2, 0.25) * glow * 0.075 * (0.7 + 0.3 * en);
+        float glow = band * (0.5 + 0.5 * n) * (1.0 - 0.85 * dust);
+        // Pale violet-white along the band, warming toward the bright core low over the left mesas.
+        vec3 mwc = mix(mix(vec3(0.80, 0.78, 0.95), u_a2, 0.25), vec3(1.0, 0.82, 0.62), exp(-max(al + 0.05, 0.0) / 0.22) * 0.6);
+        float core = exp(-length((pF - vec2(-0.74, 0.43)) * vec2(1.0, 1.5)) / 0.10) * (0.6 + 0.4 * n);
+        skyG += mwc * (glow * (0.10 + 0.04 * n2) + core * band * (1.0 - 0.7 * dust) * 0.07) * (0.7 + 0.3 * en);
         vec2 g = pF * 190.0;
         vec2 id = floor(g);
         if (hash21(id + 71.0) < glow * 0.26) {
@@ -657,7 +877,6 @@ vec3 scene_desert(vec2 uv, vec3 sky) {
   }
 
   // Crepuscular rays fanning up from the sun near the horizon, drifting very slowly.
-  vec2 rv = pF - des_sunW;
   float rd = length(rv);
   if (des_G > 0.01 && rd < 0.55 && rv.y > -0.02) {
     float ang = atan(rv.y, rv.x);
@@ -670,161 +889,7 @@ vec3 scene_desert(vec2 uv, vec3 sky) {
     vec4 cl = des_clouds(pF, t);
     skyG = skyG * (1.0 - cl.a) + cl.rgb;
   }
-  if (uv.y > 0.47) return skyG;
-
-  // Haze: the palette's dusk haze at night / twilight, the real pale horizon sky (plus dust) by day.
-  vec3 hz = des_glow(vec2(pF.x, max(pF.y, des_HZ)), 0.12) * 0.55;
-  hz += mix(mix(u_c3, u_c1, 0.5) * 0.22, mix(des_tex(vec2(uv.x, des_HZ + 0.03)), vec3(0.90, 0.72, 0.56), 0.42) * 0.95, des_D);
-  // Low sun: light scattered in the dusty air veils the terrain on the sun side.
-  vec3 ins = mix(des_amber(), vec3(1.0, 0.78, 0.50), 0.4) * des_G * des_gc * exp(-length(rv * vec2(0.55, 1.0)) / 0.30) * 0.30;
-
-  vec3 acc = vec3(0.0);
-  float rem = 1.0;
-  float cov;
-  vec3 col;
-
-  // ---- foreground dune + big saguaro (depth 1.0)
-  vec2 p2 = sc_world(uv, 1.0);
-  float h2 = des_h2(p2.x);
-  float cx = max(-0.76, -0.5 * asp + 0.10);
-  if (abs(p2.x - cx) < 0.08 && p2.y < 0.36) {
-    vec4 cc = des_cactus(p2, vec2(cx, des_h2(cx) - 0.012), 0.27, 3.0, 0.6);
-    float clip = smoothstep(h2 - 0.012 - aa, h2 - 0.012 + aa, p2.y);
-    acc += rem * cc.rgb * clip;
-    rem *= 1.0 - cc.a * clip;
-  }
-  cov = sc_below(p2.y, h2);
-  if (cov > 0.0) {
-    col = des_sand(p2, h2, 1.3, 0.35, 95.0, 0.32, 0.03, hz) * mix(0.60, 0.66, des_D);
-    acc += rem * cov * col;
-    rem *= 1.0 - cov;
-    if (rem < 0.004) return acc + ins;
-  }
-
-  // ---- mid dunes + two smaller saguaros (depth 0.72)
-  vec2 p1 = sc_world(uv, 0.72);
-  if (p1.y < 0.30) {
-    float h1 = des_h1(p1.x);
-    if (abs(p1.x + 0.345) < 0.075) {
-      vec3 fg;
-      vec4 cp = des_camp(p1, h1, t, sc_lights(), fg);
-      float clipc = smoothstep(h1 - 0.004 - aa, h1 - 0.004 + aa, p1.y);
-      acc += rem * (cp.rgb * clipc + fg);
-      rem *= 1.0 - cp.a * clipc;
-    }
-    if (abs(p1.x + 0.535) < 0.09) {
-      float big = step(p1.x, -0.535);
-      float cx1 = mix(-0.47, -0.60, big);
-      float cH = mix(0.068, 0.105, big);
-      vec4 c1 = des_cactus(p1, vec2(cx1, mix(0.1513, 0.1746, big)), cH, mix(11.0, 7.0, big), 0.75);   // des_h1(cx1) - sink
-      float clip1 = smoothstep(h1 - 0.006 - aa, h1 - 0.006 + aa, p1.y);
-      acc += rem * c1.rgb * clip1;
-      rem *= 1.0 - c1.a * clip1;
-    }
-    cov = sc_below(p1.y, h1);
-    if (cov > 0.0) {
-      col = des_scrub(des_sand(p1, h1, 2.1, 1.7, 140.0, 0.22, 0.14, hz) * mix(0.76, 0.85, des_D), p1, h1, 26.0, 3.0);
-      acc += rem * cov * col;
-      rem *= 1.0 - cov;
-      if (rem < 0.004) return acc + ins;
-    }
-  }
-
-  // ---- rock layers: near mesas (depth 0.5) and mid mesas and buttes (depth 0.3). Only the frontmost
-  // rock layer at a pixel gets the full rock shading (one call keeps the program small); where a near
-  // edge's anti-aliasing fringe overlaps a mid mesa, that 1-2 px sliver uses the mid layer's flat tone.
-  vec2 pn = sc_world(uv, 0.5);
-  vec2 pm = sc_world(uv, 0.3);
-  vec3 infoN = vec3(0.0, 0.1, 0.1);
-  vec3 infoM = infoN;
-  vec2 hn = vec2(0.0);
-  vec2 hm = vec2(0.0);
-  float covN = 0.0;
-  float covM = 0.0;
-  if (pn.y < 0.45) {
-    hn = des_nearH(pn.x, infoN);
-    covN = smoothstep(aa, -aa, (pn.y - hn.x) * inversesqrt(1.0 + hn.y * hn.y));
-  }
-  if (pm.y < 0.38 && covN < 0.999) {
-    hm = des_midH(pm.x, infoM);
-    covM = smoothstep(aa, -aa, (pm.y - hm.x) * inversesqrt(1.0 + hm.y * hm.y));
-  }
-  vec3 rock = vec3(0.0);
-  if (covN + covM > 0.0) {
-    bool nh = covN > 0.0;
-    rock = des_rock(nh ? pn : pm, nh ? hn : hm, nh ? infoN : infoM, nh ? 0.128 : 0.198, nh ? 24.0 : 34.0, nh ? 1.0 : 1.6,
-                    nh ? 0.10 : 0.34 - 0.12 * des_G - 0.14 * des_D, nh ? mix(0.62, 0.90, max(des_D, des_G)) : 1.0, hz);
-  }
-  if (covN > 0.0) {
-    acc += rem * covN * rock;
-    rem *= 1.0 - covN;
-    if (rem < 0.004) return acc + ins;
-  }
-
-  // ---- distant low dune field on the valley floor (depth 0.42)
-  vec2 p0 = sc_world(uv, 0.42);
-  if (p0.y < 0.21) {
-    float h0 = 0.163 + 0.012 * smoothstep(0.1, 0.7, abs(p0.x)) + des_dune(p0.x, 3.4, 4.3, 0.017);
-    cov = sc_below(p0.y, h0);
-    if (cov > 0.0) {
-      col = des_scrub(des_sandF(p0, h0, 0.34 - 0.20 * des_D, hz) * mix(0.88, 0.95, des_D), p0, h0, 60.0, 9.0);
-      acc += rem * cov * col;
-      rem *= 1.0 - cov;
-      if (rem < 0.004) return acc + ins;
-    }
-  }
-
-  // ---- a dust devil spinning up now and then on hot afternoons (between the valley dunes and mesas)
-  float dv = des_D * (1.0 - des_G) * smoothstep(0.2, 0.8, sin(t * 0.045));
-  if (dv > 0.01 && p0.y > 0.17 && p0.y < 0.29) {
-    vec4 dd = des_devil(p0, t) * dv;
-    acc += rem * dd.rgb;
-    rem *= 1.0 - dd.a;
-  }
-
-  // ---- mid mesas and buttes (depth 0.3)
-  if (covM > 0.0) {
-    col = covN > 0.0 ? mix(vec3(0.74, 0.36, 0.22) * (des_amb * 0.6 + des_key * des_kI * (0.12 + 0.3 * des_hi)), hz, 0.34) : rock;
-    acc += rem * covM * col;
-    rem *= 1.0 - covM;
-    if (rem < 0.004) return acc + ins;
-  }
-
-  // ---- far plateaus on the horizon (depth 0.1), with a heat-shimmer mirage along the floor
-  if (pF.y < 0.30) {
-    float shm = smoothstep(des_HZ + 0.012, des_HZ + 0.002, pF.y) * smoothstep(des_HZ - 0.03, des_HZ - 0.005, pF.y);
-    vec2 pW = vec2(pF.x + shm * (0.0008 + 0.0014 * des_D) * sin(pF.y * 260.0 - t * 1.3 + 5.0 * sc_n1(pF.x * 6.0 + t * 0.12)), pF.y);
-    vec2 hf = des_farH(pW.x);
-    cov = smoothstep(aa, -aa, (pW.y - hf.x) * inversesqrt(1.0 + hf.y * hf.y));
-    if (cov > 0.0) {
-      float fny = inversesqrt(1.0 + hf.y * hf.y);
-      float df = max(hf.x - pW.y, 0.0) * fny;
-      float nr = mix(0.25, exp(-abs(pW.x - des_sunW.x) * 2.0), des_gc);
-      // Plateaus melt into the haze; below the horizon the valley floor warms toward sunlit sand,
-      // streaked by distant dune rows.
-      float fl = smoothstep(des_HZ - 0.002, des_HZ - 0.035, pW.y);
-      vec3 farN = mix(u_c2, u_c3, 0.5) * 0.3;
-      vec3 farD = mix(vec3(0.66, 0.42, 0.36), vec3(0.90, 0.54, 0.30) * (0.9 + 0.1 * sin(pW.y * 700.0 + 6.0 * sc_n1(pW.x * 9.0))), fl)
-                * (des_amb * 0.8 + des_key * des_kI * (0.12 + 0.30 * des_hi));
-      col = mix(mix(farN, farD, des_D), hz, (0.62 - 0.12 * des_D) * (1.0 - 0.7 * fl * des_D));
-      col += mix(u_a0, vec3(1.0, 0.9, 0.7), 0.4) * (exp(-df / (1.2 * des_px)) * 0.8 * (0.15 + 0.85 * fny) + exp(-df / 0.003) * 0.3 * fny * fny) * (0.06 + 1.1 * nr) * des_rim * (1.0 - 0.6 * des_D);
-      // A road winding across the valley floor and a car crawling along it: a sun glint by day,
-      // headlights from dusk, and a dust plume trailing behind it in the heat.
-      float ry = des_HZ - 0.017 + 0.003 * sin(pW.x * 1.1 + 1.0);
-      col *= 1.0 - 0.30 * des_D * smoothstep(1.3 * des_px, 0.4 * des_px, abs(pW.y - ry));
-      vec2 cq = pW - vec2(mod(t * 0.011, 3.2) - 1.6, ry + 0.0012);
-      float pl = exp(cq.x / 0.05) * step(cq.x, 0.0) * exp(-pow((cq.y - 0.0025) / (0.0015 - cq.x * 0.07), 2.0));
-      col = mix(col, vec3(0.92, 0.74, 0.56) * (des_amb * 0.6 + des_key * des_kI * 0.5), pl * 0.55 * des_D);
-      col += vec3(1.0, 0.86, 0.62) * (smoothstep(1.8 * des_px, 0.3 * des_px, length(cq)) * (1.6 * sc_lights() + 0.7 * des_D)
-                                      + exp(-length(cq * vec2(0.35, 1.5)) / 0.004) * 0.22 * sc_lights());
-      float mir = exp(-max(des_HZ - pW.y, 0.0) / 0.006) * smoothstep(des_HZ + 0.004, des_HZ - 0.002, pW.y);
-      col += hz * mir * (0.35 + 0.35 * des_D) * (0.8 + 0.2 * sin(pW.y * 900.0 + t * 1.1));
-      acc += rem * cov * col;
-      rem *= 1.0 - cov;
-    }
-  }
-
-  return acc + ins * (1.0 - rem) + rem * skyG;
+  return acc + rem * skyG;
 }
 `,
 };

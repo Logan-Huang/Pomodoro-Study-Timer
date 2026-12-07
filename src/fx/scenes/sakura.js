@@ -1,16 +1,20 @@
 // Scene: Blossom valley (theme: sakura).
-// A valley under the real sky: snow-dusted peaks, patchwork hills, a terraced hill with a switchback lantern
-// path up to a five-tier pagoda, groves of cherry trees, a pond with a torii gate, lily pads, drifting petals
-// and floating lanterns, birds crossing the daytime sky, framed by a large blossoming cherry on the left
-// whose crown is built from clusters of five-petal flowers.
+// A valley under the real sky: faceted snow peaks (moonlit snowfields at night, alpenglow at sunrise and
+// sunset), foothills half-lost in the valley haze, patchwork hills, a terraced garden hill (clipped shrubs and
+// azaleas along the terraces) with a switchback lantern path up to a five-tier pagoda, groves of cherry trees,
+// a pond with a torii gate, the moon's path and lantern streaks on the water, mist on the far water, lily
+// pads, floating petals and lanterns, birds crossing the daytime sky, framed by a large blossoming cherry on
+// the left whose crown is built from clumps of five-petal flowers, lit as soft masses (pale and luminous under
+// the moon, translucent toward a nearby or low sun).
 // Time of day: sak_rig() sets one light rig and palette per pixel (sunlit-look weight, key light direction and
 // colour, sky ambient, the real sky's horizon haze, valley mist, lantern switch). Each layer keeps its moonlit
 // night colours and blends toward a sunlit-albedo look through that rig; colours shared by repeated shapes are
 // blended once, outside the loops, so the clock moves the whole valley continuously at little cost.
 // GLSL rules: GLSL ES 1.00, every helper in this file is prefixed "sak_", entry point scene_sakura(uv, sky).
 // Compile-time note (ANGLE/D3D inlines every call and unrolls every loop): the land is evaluated once
-// (at the mirrored uv for water pixels), the heavy helpers have as few call sites as possible, and the
-// crown's lighting gradient comes from one value-and-gradient pass instead of extra evaluations.
+// (at the mirrored uv for water pixels), the heavy helpers have as few call sites as possible (the two
+// clump paints and the two torii evaluations each share one loop body), the crown's lighting gradient comes
+// from one value-and-gradient pass, and the clump search reads the crown envelope from that same pass.
 export default {
   key: 'sakura',
   name: 'Blossom valley',
@@ -40,13 +44,15 @@ vec3 sak_gBD;   // blossom albedo of the sunlit look
 vec3 sak_gMt;   // moonlight tint
 vec3 sak_gWm;   // lantern glow
 vec3 sak_gDw;   // break's pre-dawn blush
+vec3 sak_gMs;   // valley mist colour
 // Blossom-clump colours, shared by both clump layers of the big tree (set in scene_sakura).
 vec3 sak_cL;
 vec3 sak_cDk;
 vec3 sak_cBr;
 vec3 sak_cRm;
 vec3 sak_cCt;
-vec3 sak_cSg;
+vec3 sak_cGl;   // light shining through the petals
+vec3 sak_cUp;   // warm lantern uplight under the crown at night
 
 // Coverage of an sdf in world units (crisp, ~1.6 px ramp).
 float sak_fill(float d) {
@@ -109,19 +115,32 @@ void sak_rig(float x) {
   vec3 sunK = mix(vec3(1.0, 0.95, 0.87), gold, clamp(g * 1.7, 0.0, 1.0) * 0.92) * 1.3;
   sak_gK = mix(sak_gMt * 0.45, sunK, sak_gS);
   vec3 aDay = mix(vec3(0.33, 0.43, 0.6), u_a1 * 0.5, 0.1);
-  vec3 aGold = mix(vec3(0.3, 0.19, 0.29), vec3(0.3, 0.28, 0.46), u_dawn);
+  // Sunrise and sunset: warm key against a cool violet sky fill (not a warm-on-warm brown).
+  vec3 aGold = mix(vec3(0.27, 0.2, 0.36), vec3(0.28, 0.27, 0.48), u_dawn);
   sak_gA = mix(mix(sak_gHz * 0.5, aDay, clamp(u_day, 0.0, 1.0)), aGold, g * 0.7);
   // Sampled just above the horizon, below the aurora (its fine striations would streak the land).
   vec3 h = texture2D(u_skyTex, vec2(x, 0.2)).rgb;
   sak_gH = 2.0 * h * h;
-  sak_gT = sak_gK * clamp(0.3 + 0.65 * sak_gL.y, 0.0, 1.0) + sak_gA;
+  sak_gT = sak_gK * clamp(0.12 + 0.85 * sak_gL.y, 0.0, 1.0) + sak_gA;
   sak_gF = sak_gK * 0.85 + sak_gA;
+  // Valley mist: palette haze under the moon (rosier for break, cooler for idle); by day the sky's own
+  // haze, lit by the sun.
+  vec3 ms = mix(sak_gHz, vec3(sc_luma(sak_gHz)), 0.25) * 0.85 + sak_gMt * 0.035;
+  ms = mix(ms, sak_gDw * 0.42 + sak_gHz * 0.35, 0.5 * kB);
+  ms = mix(ms, ms * vec3(0.72, 0.8, 1.1), 0.6 * kI);
+  sak_gMs = mix(ms, sak_gH * 1.04 + sak_gK * 0.05, sak_gW);
 }
 
 // Placement relative to the aspect so narrow phone screens still see every landmark.
 float sak_pagodaX() { return -clamp(0.27 * sc_aspect(), 0.1, 0.52); }
 float sak_toriiX() { return clamp(0.29 * sc_aspect(), 0.1, 0.56); }
-vec2 sak_moonPos() { return vec2(0.31 * sc_aspect(), 0.80); }
+// The moon hangs just left of the torii, so its path on the water runs beside the gate; on a narrow
+// portrait screen it moves up into the corner, clear of the timer and its controls.
+vec2 sak_moonPos() {
+  float a = sc_aspect();
+  float n = smoothstep(1.0, 0.7, a);
+  return vec2(mix(sak_toriiX() - 0.12 * clamp(a, 0.6, 1.0), 0.35 * a, n), mix(0.8, 0.86, n));
+}
 float sak_nearScale() { return clamp(0.3 + 0.4 * sc_aspect(), 0.55, 1.0); }
 
 // ------------------------------------------------------------------ sky: moon, birds, dawn
@@ -200,6 +219,14 @@ vec3 sak_range(float x) {
     a *= 0.5;
   }
   return v;
+}
+// Slopes of sak_range's two broad octaves alone at x (x: the ridged summit octave, y: the smooth second
+// octave; their sum is sak_range().y). The flip across a summit is anti-aliased over about a pixel.
+vec2 sak_slope2(float x, float px) {
+  vec2 n0 = sak_nd(x);
+  vec2 n1 = sak_nd(x * 2.13 + 7.31);
+  float s = n0.x * 2.0 - 1.0;
+  return vec2(-clamp(s / (abs(n0.y) * 8.0 * px + 1e-5), -1.0, 1.0) * n0.y, 0.5325 * n1.y);
 }
 
 // Five-tier pagoda. q: local coords (origin = base centre, 1 unit = scale). Returns the sdf (local units).
@@ -379,9 +406,14 @@ vec3 sak_mound(vec3 col, float x, float y, vec3 mist, float refl) {
   vec3 trRm = mix(mix(bl, vec3(1.0), 0.4) * 0.1, K * sak_gBD * 0.08, W);
   vec3 trTk = mix(hz * 0.12, H * 0.35, W);
   vec3 pthC = mix(mix(hz * 0.45, wm * 0.35, 0.35), mix(vec3(0.62, 0.54, 0.42) * sak_gT, H, 0.25), W);
+  vec3 hgDk = mix(hz * 0.16 + u_c0 * 0.04, mix(vec3(0.1, 0.19, 0.08) * A * 0.8, H, 0.2), W);
+  vec3 hgLt = mix(hz * 0.3 + mt * 0.05, mix(vec3(0.16, 0.28, 0.1) * sak_gF, H, 0.25), W);
+  vec3 azDk = mix(mix(bl * 0.14, hz * 0.2, 0.4), mix(vec3(0.5, 0.2, 0.32) * A * 0.8, H, 0.2), W);
+  vec3 azLt = mix(mix(bl * 0.45, mt * 0.2, 0.3), mix(vec3(0.85, 0.45, 0.6) * sak_gF, H, 0.25), W);
   vec2 tlD = mix(vec2(0.55, 0.83), normalize(L.xy), W);
   float lamp = 1.0 - 0.5 * kI;
-  float sw = x < 0.0 ? 0.8 : 1.0;
+  // The hill is a little narrower on its left (eased across the middle, so the terraces have no step).
+  float sw = mix(0.8, 1.0, smoothstep(-0.12, 0.12, x));
   float kt = 0.12;
   float zP = 0.17;
   float eP = 0.0;
@@ -389,7 +421,8 @@ vec3 sak_mound(vec3 col, float x, float y, vec3 mist, float refl) {
   float sP = -0.12;
   for (int k = 0; k < 5; k++) {
     float fk = float(k);
-    float r = (0.27 - 0.047 * fk) * sw;
+    // Each terrace follows the hill's contour a little irregularly rather than a perfect ellipse.
+    float r = (0.27 - 0.047 * fk) * sw * (1.0 + 0.03 * sin(x * (13.0 + 5.0 * fk) + fk * 2.3) + 0.015 * sin(x * 37.0 + fk * 4.1));
     float rb = r + 0.016 * sw;
     float z = 0.207 + 0.0255 * fk - 0.0012 * fk * fk;
     float e = sqrt(max(r * r - x * x, 0.0));
@@ -434,6 +467,17 @@ vec3 sak_mound(vec3 col, float x, float y, vec3 mist, float refl) {
       trc += trRm * smoothstep(0.6, 1.0, length(dcl) / R) * step(0.0, dcl.y + dcl.x * 0.5);
       col = mix(col, trTk, trunk);
       col = mix(col, trc, tree);
+      // Clipped shrubs along the lip of the terrace below (some of them azaleas in bloom), so the terraces
+      // read as a garden rather than bare stone rings.
+      float yl = zP - kt * eP;
+      float hx = x * 95.0 + fk * 0.53;
+      float hh = hash11(floor(hx) * 2.17 + fk * 3.1);
+      float hu = fract(hx) * 2.0 - 1.0;
+      float hTop = yl + 0.0022 * smoothstep(0.1, 0.3, hh) + sqrt(max(1.0 - hu * hu, 0.0)) * (0.0008 + 0.0016 * hh);
+      float hedge = sak_fill(max(y - hTop, yl - 0.0042 - y)) * step(abs(x), rP * 0.985);
+      float hy = clamp((y - yl + 0.0042) / (hTop - yl + 0.0042), 0.0, 1.0);
+      vec3 hc3 = mix(mix(hgDk, hgLt, hy * hy), mix(azDk, azLt, hy * hy), step(0.86, hh));
+      col = mix(col, hc3, hedge);
       // The path along the front of the terrace below, with tiny lanterns.
       float along = step(min(sP, sK), x) * step(x, max(sP, sK));
       float yp = zP - kt * eP * 0.82;
@@ -443,7 +487,7 @@ vec3 sak_mound(vec3 col, float x, float y, vec3 mist, float refl) {
       vec2 lp = vec2(xl, zP - kt * sqrt(max(rP * rP - xl * xl, 0.0)) * 0.82 + 0.0025);
       float ldd = length(vec2(x, y) - lp);
       float fl = 0.85 + 0.15 * sin(t * (1.3 + fk * 0.21) + xl * 90.0);
-      col += wm * (smoothstep(1.9 * px, 0.7 * px, ldd) * 1.2 + exp(-ldd / 0.005) * 0.13) * fl * sak_lampH(hash11(xl * 37.0 + fk)) * lamp;
+      col += wm * (smoothstep(1.9 * px, 0.7 * px, ldd) * 1.2 + exp(-ldd / 0.005) * 0.16) * fl * sak_lampH(hash11(xl * 37.0 + fk)) * lamp;
     }
     zP = z;
     eP = e;
@@ -472,15 +516,12 @@ vec3 sak_land(vec2 uv, vec3 sky, float refl) {
   // Light side for silhouettes (+1 from the right, -1 from the left); overhead sun keeps a little modelling.
   float lx = clamp(L.x * 2.0, -1.0, 1.0);
   float lxf = (lx < 0.0 ? -1.0 : 1.0) * max(abs(lx), 0.3);
-  vec3 mist = mix(hz, vec3(sc_luma(hz)), 0.25) * 0.85 + mt * 0.035;
-  mist = mix(mist, sak_gDw * 0.42 + hz * 0.35, 0.5 * kB);
-  mist = mix(mist, mist * vec3(0.72, 0.8, 1.1), 0.6 * kI);
-  // By day the mist is the sky's own haze, lit by the sun; thickest in the valleys at sunrise.
-  mist = mix(mist, H * 1.04 + K * 0.05, W);
+  vec3 mist = sak_gMs;
   float mk = sak_gM;
   vec3 col = sky;
 
-  // 1. Far peaks, cool and pale with distance; faces turned to the light catch it, snow on the summits.
+  // 1. Far peaks, cool and pale with distance: rock faces and snowfields lit by the key light (the moon,
+  // alpenglow at sunrise and sunset, the sun by day) against cool shade, melting into haze toward the base.
   vec2 p0 = sc_world(uv, 0.04);
   if (p0.y < 0.47) {
     vec3 r = sak_range(p0.x * 2.6 + 4.0);
@@ -488,33 +529,58 @@ vec3 sak_land(vec2 uv, vec3 sky, float refl) {
     float sl = r.y * 2.6 * 0.25;
     float dd = h0 - p0.y;
     float lit = clamp(-sl * 1.2 * lxf, -1.0, 1.0);
-    // Spurs running down from the crest along the fall line: soft facets alternating lit / shaded.
-    vec2 sp = sak_nd(p0.x * 15.0 + dd * 9.0 * clamp(sl * 5.0, -1.0, 1.0) + 3.0);
-    float face = clamp(lit * 0.8 + (smoothstep(-0.22, 0.22, sp.y) - 0.5) * 0.6 * lxf * smoothstep(0.003, 0.02, dd), -1.0, 1.0);
+    // The ridge line below each summit leans and wanders instead of dropping dead vertical: the faces
+    // read the two broad slopes at a position sheared sideways with depth below the crest.
+    float dz = max(dd, 0.0);
+    vec2 rf = sak_slope2(p0.x * 2.6 + 4.0 - dz * 1.5 * sin(p0.x * 2.1 + 1.0) - 0.05 * sin(dz * 60.0 + p0.x * 3.0) * smoothstep(0.0, 0.03, dz), px);
+    float slf = (rf.x + rf.y) * 0.65;
+    // Spurs and gullies running down from the crest along the fall line: soft facets, lit / shaded.
+    float fall = dd * clamp((slf + rf.y * 0.4) * 5.0, -1.2, 1.2);
+    vec2 sp = sak_nd(p0.x * 15.0 + fall * 9.0 + 3.0);
+    vec2 sg = sak_nd(p0.x * 46.0 + fall * 28.0 + 11.0);
     float crest = exp(-max(dd, 0.0) / (2.0 * px));
-    vec3 c0 = hz * 0.58 + u_c2 * 0.13 + mt * 0.02;
-    // atmospheric: less saturated and a touch cooler than the near hills
-    c0 = mix(c0, vec3(sc_luma(c0)) * vec3(0.93, 0.96, 1.08), 0.32);
-    c0 *= 1.0 + 0.42 * face * exp(-max(dd, 0.0) / 0.08);
-    c0 += mt * 0.08 * crest * (0.2 + 0.8 * max(lit, 0.0));
-    c0 += sak_gDw * kB * (1.0 - W) * (0.06 + 0.2 * exp(-max(dd, 0.0) / (1.6 * px)) + 0.08 * max(lit, 0.0));
-    // Day: blue-violet rock over forested lower slopes, snow streaking down the gullies of the high
-    // summits (fewer caps in the middle, below the timer); faces lit by the sun against blue shadow (the ridge's own slope near the crest, the spurs
-    // below it), melting into the real sky's haze with depth.
-    float spur = (smoothstep(-0.22, 0.22, sp.y) - 0.5) * smoothstep(0.003, 0.02, dd);
-    float fdep = exp(-dd / 0.03);
-    vec3 fn = normalize(vec3((-sl * 1.2 + spur * 0.9) * fdep - r.z * 0.8 * (1.0 - fdep), 0.8, 0.45));
-    float lam = dot(fn, L);
+    // Facets: crisp lit and shaded planes split along the spur lines (steep faces, so mostly sideways normals).
+    float spur = (smoothstep(-0.14, 0.14, sp.y) - 0.5) * smoothstep(0.003, 0.02, dd);
+    float fdep = exp(-dd / 0.04);
+    vec3 fn = normalize(vec3(((-slf * 1.2 + spur * 1.1) * fdep - rf.y * 0.8 * (1.0 - fdep) + (sg.y * 0.05)) * 1.5, 0.55, 0.45));
+    float lam = smoothstep(0.15, 0.95, dot(fn, L));
+    // Snow on the high summits (fewer caps in the middle, below the timer), reaching down the gullies in
+    // streaks; forest on the lower slopes by day.
     float fo = smoothstep(0.3, 0.275, p0.y + 0.02 * sp.x);
-    float sline = 0.336 + 0.03 * sp.x - 0.012 * sin(p0.x * 150.0 + sp.x * 5.0) * smoothstep(0.004, 0.012, dd) + 0.018 * smoothstep(0.4, 0.1, abs(p0.x));
+    float sline = 0.33 + 0.03 * sp.x + 0.028 * (sg.x - 0.5) * smoothstep(0.003, 0.02, dd) + 0.018 * smoothstep(0.4, 0.1, abs(p0.x));
     float snow = smoothstep(-0.0015, 0.0015, p0.y - sline) * (1.0 - fo);
-    vec3 alb = mix(mix(vec3(0.34, 0.35, 0.46), vec3(0.19, 0.27, 0.27), fo), vec3(0.88, 0.9, 0.98), snow);
-    vec3 cD = alb * (K * clamp(lam, 0.0, 1.0) * 0.95 + A * 0.8);
+    // Dark rock ribs showing through the snowfields along the spurs, more of them toward the snow line.
+    snow *= smoothstep(0.0, 0.08, sg.x - 0.55 + (p0.y - sline) * 9.0 + 0.25 * crest);
+    // Night: palette-tinted rock and snow under the moon, the snowfields the brightest thing in the valley.
+    float tex = 0.9 + 0.2 * sg.x;
+    vec3 rN = mix(hz * 0.52 + u_c2 * 0.1, vec3(sc_luma(hz)) * vec3(0.85, 0.95, 1.2), 0.35);
+    vec3 c0 = mix(rN * (0.5 + 1.1 * lam) * tex, mix(hz * 0.8, mt * 0.18, 0.4) + mt * 0.42 * lam * lam, snow);
+    c0 += mt * 0.08 * crest * (0.2 + 0.8 * max(lit, 0.0));
+    c0 += sak_gDw * kB * (1.0 - W) * (0.06 + 0.2 * exp(-max(dd, 0.0) / (1.6 * px)) + 0.08 * max(lit, 0.0) + 0.2 * snow * lam);
+    // Day: blue-violet rock over forested lower slopes; snow white in the sun, sky-blue in shade.
+    vec3 alb = mix(mix(vec3(0.34, 0.35, 0.46), vec3(0.19, 0.27, 0.27), fo), vec3(0.9, 0.92, 0.98), snow);
+    vec3 cD = alb * (K * lam * 1.1 + A * (0.65 + 0.35 * snow)) * mix(tex, 1.0, snow);
     cD += K * (0.04 + 0.35 * g) * crest * max(lit, 0.0);
-    cD = mix(cD, H, (0.26 + 0.36 * smoothstep(0.0, 0.14, dd)) * (1.0 - 0.3 * g));
+    cD = mix(cD, H, (0.22 + 0.4 * smoothstep(0.0, 0.14, dd)) * (1.0 - 0.3 * g) * (1.0 - 0.35 * snow));
     c0 = mix(c0, cD, W);
     c0 = mix(c0, mist, smoothstep(0.01, 0.14, dd) * 0.85 * mk);
     col = mix(col, c0, sak_fill(-dd / sqrt(1.0 + sl * sl)));
+  }
+
+  // 2. Foothills: a darker, nearer ridge half-lost in the valley haze, one value step between the peaks
+  // and the hills (atmospheric depth).
+  vec2 p1 = sc_world(uv, 0.1);
+  vec2 n1 = sak_nd(p1.x * 4.2 + 2.0);
+  float h1 = 0.207 + 0.04 * n1.x + 0.012 * sc_n1(p1.x * 15.0 + 5.0) + 0.035 * sak_edge(p1.x * 0.9);
+  if (p1.y < h1 + 0.004) {
+    float dd = h1 - p1.y;
+    float f1 = clamp(-n1.y * 0.5 * lxf, -1.0, 1.0);
+    vec3 c1 = mix(hz * 0.42 + u_c2 * 0.1, vec3(sc_luma(hz)) * 0.5, 0.2) * (1.0 + 0.3 * f1);
+    c1 += mt * 0.05 * exp(-max(dd, 0.0) / (2.0 * px));
+    vec3 c1D = vec3(0.2, 0.27, 0.3) * (K * (0.35 + 0.35 * max(f1, 0.0)) + A * 0.85);
+    c1 = mix(c1, mix(c1D, H, 0.45 * (1.0 - 0.3 * g)), W);
+    c1 = mix(c1, mist, (0.3 + 0.6 * smoothstep(0.0, 0.05, dd)) * 0.85 * mk);
+    col = mix(col, c1, sak_fill(-dd));
   }
 
   // 3. Rolling hills (patchwork fields by day) and the pagoda's terraced mound.
@@ -539,7 +605,7 @@ vec3 sak_land(vec2 uv, vec3 sky, float refl) {
     c2 = mix(c2, mix(c2D, H, 0.3 * (1.0 - 0.3 * g)), W);
     c2 = mix(c2, mist * 0.9, smoothstep(0.0, 0.07, dd) * 0.8 * mk);
     col = mix(col, c2, sc_below(p2.y, roll));
-    if (abs(p2.x - xp) < 0.3) col = sak_mound(col, p2.x - xp, p2.y, mist, refl);
+    if (abs(p2.x - xp) < 0.3 && p2.y > 0.13 && p2.y < 0.32) col = sak_mound(col, p2.x - xp, p2.y, mist, refl);
     col = mix(col, mist * 0.95, smoothstep(0.232, 0.16, p2.y) * 0.75 * mk);
   }
   // The pagoda crowning the mound.
@@ -560,7 +626,7 @@ vec3 sak_land(vec2 uv, vec3 sky, float refl) {
     col = mix(col, pcol, pc);
     float lampE = sak_lamp();
     col += wm * min(win, 1.0) * pc * 1.2 * lampE;
-    col += wm * glow * 0.05 * lampE;
+    col += wm * glow * 0.08 * lampE;
   }
 
   // Mist drifting between the mound and the grove.
@@ -619,7 +685,7 @@ vec3 sak_land(vec2 uv, vec3 sky, float refl) {
     vec3 c4 = u_c0 * 0.1 + hz * 0.07;
     c4 += mt * 0.04 * crest;
     // Day: a grassy bank sloping to a darker, damp water line.
-    vec3 c4D = mix(vec3(0.17, 0.27, 0.1), vec3(0.12, 0.11, 0.08), smoothstep(0.004, 0.012, dd)) * sak_gT;
+    vec3 c4D = mix(vec3(0.17, 0.27, 0.1), vec3(0.14, 0.15, 0.1), smoothstep(0.004, 0.014, dd)) * sak_gT;
     c4D += K * (0.1 + 0.3 * g) * crest;
     c4 = mix(c4, mix(c4D, H, 0.1), W);
     col = mix(col, c4, sc_below(p4.y, h4));
@@ -629,7 +695,7 @@ vec3 sak_land(vec2 uv, vec3 sky, float refl) {
     vec2 lpos = vec2((li + 0.5 + (lh - 0.5) * 0.5) / 11.0, SAK_WATER + 0.011 + 0.028 * sak_edge(p4.x * 1.1));
     float ldd = length(p4 - lpos);
     float lon = step(0.4 + 0.35 * kI, lh) * smoothstep(0.2, 0.3, abs(lpos.x)) * sak_lampH(fract(lh * 13.7));
-    col += wm * (smoothstep(1.8 * px, 0.6 * px, ldd) * 1.1 + exp(-ldd / 0.005) * 0.14) * lon * (0.85 + 0.15 * sin(t * 1.3 + lh * 40.0));
+    col += wm * (smoothstep(1.8 * px, 0.6 * px, ldd) * 1.1 + exp(-ldd / 0.0055) * 0.2) * lon * (0.85 + 0.15 * sin(t * 1.3 + lh * 40.0));
   }
   return col;
 }
@@ -734,20 +800,8 @@ vec4 sak_branches(vec2 q) {
   return b;
 }
 
-// Crown envelope: masses of blossom along the limbs, with gaps for sky and branches. Plain unions here
-// (cheap, for the clump search); sak_crownG below blends the masses smoothly for the lighting.
-float sak_crown(vec2 q) {
-  vec2 s = vec2(0.85, 1.15);
-  float d = length((q - vec2(0.03, 0.9)) * s) - 0.17;
-  d = min(d, length((q - vec2(0.22, 0.86)) * s) - 0.13);
-  d = min(d, length((q - vec2(0.41, 0.84)) * s) - 0.11);
-  d = min(d, length((q - vec2(0.57, 0.82)) * s) - 0.08);
-  d = min(d, length((q - vec2(0.45, 0.7)) * s) - 0.065);
-  d = min(d, length((q - vec2(0.12, 0.68)) * s) - 0.08);
-  d = min(d, length((q - vec2(0.3, 0.47)) * s) - 0.07);
-  return d;
-}
-// The same envelope with its gradient, in one pass (xy: gradient direction, z: distance).
+// Crown envelope: masses of blossom along the limbs, with gaps for sky and branches, and its gradient in
+// one pass (xy: gradient, z: distance). All smooth unions, so the mass lighting has no seams.
 vec3 sak_blob(vec2 q, vec2 c, float r) {
   vec2 v = (q - c) * vec2(0.85, 1.15);
   float l = length(v);
@@ -757,21 +811,21 @@ vec3 sak_sminG(vec3 a, vec3 b, float k) {
   float h = clamp(0.5 + 0.5 * (b.z - a.z) / k, 0.0, 1.0);
   return vec3(mix(b.xy, a.xy, h), mix(b.z, a.z, h) - k * h * (1.0 - h));
 }
-vec3 sak_minG(vec3 a, vec3 b) { return b.z < a.z ? b : a; }
 vec3 sak_crownG(vec2 q) {
   vec3 d = sak_blob(q, vec2(0.03, 0.9), 0.17);
   d = sak_sminG(d, sak_blob(q, vec2(0.22, 0.86), 0.13), 0.05);
   d = sak_sminG(d, sak_blob(q, vec2(0.41, 0.84), 0.11), 0.05);
   d = sak_sminG(d, sak_blob(q, vec2(0.57, 0.82), 0.08), 0.04);
-  d = sak_minG(d, sak_blob(q, vec2(0.45, 0.7), 0.065));
-  d = sak_minG(d, sak_blob(q, vec2(0.12, 0.68), 0.08));
-  d = sak_minG(d, sak_blob(q, vec2(0.3, 0.47), 0.07));
+  d = sak_sminG(d, sak_blob(q, vec2(0.45, 0.7), 0.065), 0.02);
+  d = sak_sminG(d, sak_blob(q, vec2(0.12, 0.68), 0.08), 0.02);
+  d = sak_sminG(d, sak_blob(q, vec2(0.3, 0.47), 0.07), 0.02);
   return d;
 }
 
 // Blossom clumps: five rotated, offset lattices of clumps inside the crown, lower clumps in front.
-// Returns the two front-most clumps covering q: xy = centre, z = radius (0 = none), w = seed.
-void sak_clumps(vec2 q, out vec4 c1, out vec4 c2) {
+// cr: the envelope and its gradient at q. Returns the two front-most clumps covering q: xy = centre,
+// z = radius (0 = none), w = seed.
+void sak_clumps(vec2 q, vec3 cr, out vec4 c1, out vec4 c2) {
   float cs = 0.09;
   c1 = vec4(0.0);
   c2 = vec4(0.0);
@@ -786,10 +840,13 @@ void sak_clumps(vec2 q, out vec4 c1, out vec4 c2) {
     vec2 id = floor(qr / cs);
     vec2 h = hash22(id + fs * 17.0);
     vec2 c = ((id + 0.5 + (h - 0.5) * 0.04) * cs - off) * rot;
-    float r = cs * (0.3 + 0.09 * h.y);
-    float alive = step(sak_crown(c), -0.1 * r) * step(0.1, fract(h.x * 7.7 + h.y));
+    // The envelope at the clump centre, to first order from this pixel (no extra evaluations). Clumps
+    // are full-sized deep in the crown and shrink to small sprays toward its rim, so the edge frays.
+    float ec = cr.z + dot(cr.xy, c - q);
+    // (Radius and search margin keep every clump, flowers included, inside its own lattice cell.)
+    float r = cs * (0.26 + 0.11 * h.y) * smoothstep(0.04, 0.005, ec) * (0.5 + 0.5 * smoothstep(0.01, -0.025, ec)) * step(0.1, fract(h.x * 7.7 + h.y));
     float z = -c.y + h.x * 0.02;
-    if (alive > 0.5 && length((q - c) / vec2(1.12, 0.88)) < r * 1.14) {
+    if (r > 0.002 && length((q - c) / vec2(1.12, 0.88)) < 0.88 * r + 0.0042) {
       if (z > z1) {
         c2 = c1;
         z2 = z1;
@@ -803,25 +860,30 @@ void sak_clumps(vec2 q, out vec4 c1, out vec4 c2) {
   }
 }
 
-// Paint one clump of blossoms over col: a shaded body scattered with five-petal flowers (three rotated
-// lattices, so no grid shows); the outer ring is flowers only, so the silhouette is made of petals.
-// Colours come from the sak_c* globals (blended once per pixel for the time of day).
-vec3 sak_clump(vec3 col, vec2 q, vec4 c, float ns, float mlit, float behind) {
+// Paint one clump of blossoms over col: a shaded body scattered with five-petal flowers (two rotated
+// lattices of a fixed flower size, so no grid shows and small sprays are just a few flowers); the outer
+// ring is flowers only, so the silhouette is made of petals. The crown's mass light (mlit) leads and the
+// clump adds gentle modelling, so the masses read as soft volumes rather than separate balls.
+// m: x = mass light, y = thinness (1 at the crown's rim, where light passes through the petals),
+// z = the rim facing the key light. Colours come from the sak_c* globals (blended once per pixel).
+vec3 sak_clump(vec3 col, vec2 q, vec4 c, float ns, vec3 m) {
+  float mlit = m.x;
+  float thin = m.y;
   vec2 u = (q - c.xy) / c.z;
   vec2 v = u / vec2(1.12, 0.88);
   float lv = length(v);
-  float W = sak_gW;
   float aaV = 1.0 / (u_res.y * c.z * ns);
   vec3 n = vec3(v, sqrt(max(1.0 - lv * lv, 0.0)));
-  float lit = mlit * (0.78 - 0.18 * W + (0.32 + 0.3 * W) * clamp(dot(n, sak_cL), 0.0, 1.0));
+  float lit = mlit * (0.8 + 0.3 * clamp(dot(n, sak_cL), 0.0, 1.0));
   float fcov = 0.0;
   float fbr = 0.0;
   float fctr = 0.0;
   float an = c.w * 6.2831;
   mat2 rot = mat2(cos(an), sin(an), -sin(an), cos(an));
-  vec2 ur = rot * u / 0.3;
-  float aaF = aaV / 0.3;
-  for (int s = 0; s < 3; s++) {
+  float fz = 0.0088;
+  vec2 ur = rot * (q - c.xy) / fz;
+  float aaF = 1.0 / (u_res.y * fz * ns);
+  for (int s = 0; s < 2; s++) {
     float fs = float(s);
     float a2 = fs * 2.1;
     mat2 r2 = mat2(cos(a2), sin(a2), -sin(a2), cos(a2));
@@ -831,7 +893,7 @@ vec3 sak_clump(vec3 col, vec2 q, vec4 c, float ns, float mlit, float behind) {
     vec2 h = hash22(id + c.w * 13.1 + fs * 5.3);
     vec2 cc = id + 0.5 + (h - 0.5) * 0.1;
     vec2 w = g - cc;
-    float inC = step(length(((cc - o) * r2) * rot * 0.3 / vec2(1.12, 0.88)), 0.88) * step(0.16, h.y);
+    float inC = step(length(((cc - o) * r2) * rot * (fz / c.z) / vec2(1.12, 0.88)), 0.88) * step(0.12, h.y);
     // Five petals without trig: cos(5a) of the (randomly turned) direction from the flower centre.
     float fd = length(w);
     vec2 dir = normalize(h - 0.5 + 1e-3);
@@ -845,13 +907,17 @@ vec3 sak_clump(vec3 col, vec2 q, vec4 c, float ns, float mlit, float behind) {
     fctr = mix(fctr, smoothstep(0.1, 0.04, fd), f);
     fcov = max(fcov, f);
   }
-  float rim = smoothstep(0.5, 1.0, dot(v, normalize(sak_cL.xy)));
-  float crease = smoothstep(0.55, 1.0, lv) * smoothstep(0.1, -0.7, v.y);
-  vec3 body = mix(sak_cDk * 1.2, sak_cBr * 0.7, lit * lit) * (1.0 - 0.4 * crease);
-  vec3 fc = mix(sak_cDk * 1.5, sak_cBr * 1.1, lit) * fbr * (1.0 - 0.25 * crease);
-  fc += sak_cRm * rim + sak_cSg * (0.5 + 0.5 * rim);
-  fc = mix(fc, sak_cCt * (0.3 + 0.4 * lit), fctr * 0.55);
-  vec3 cc = mix(body, fc, fcov) * behind;
+  float rim = smoothstep(0.45, 1.0, dot(v, normalize(sak_cL.xy)));
+  float edge = smoothstep(0.45, 1.0, lv);
+  float under = smoothstep(0.2, -0.9, v.y) * edge;
+  vec3 body = mix(sak_cDk * 1.15, sak_cBr * 0.85, lit) * (1.0 - 0.35 * under);
+  vec3 fc = mix(sak_cDk * 1.3, sak_cBr, lit) * fbr * (1.0 - 0.3 * under);
+  fc += sak_cRm * (0.4 * rim + m.z * (0.4 + 0.6 * rim)) + sak_cUp * (0.4 + 0.6 * smoothstep(0.3, -0.8, v.y));
+  // Light through the thin petals (a low or nearby sun behind them), strongest at the crown's rim.
+  fc += sak_cGl * (0.35 + 0.65 * thin) * (0.5 + 0.5 * edge);
+  fc = mix(fc, sak_cCt * (0.3 + 0.4 * lit), fctr * 0.3);
+  // Each clump keeps its own tone whichever slot it was found in (no seams where the slots change hands).
+  vec3 cc = mix(body, fc, fcov) * (0.84 + 0.16 * fract(c.w * 3.7));
   float bodyA = smoothstep(0.8 + aaV, 0.8 - aaV, lv);
   return mix(col, cc, max(fcov, bodyA));
 }
@@ -922,14 +988,26 @@ vec3 scene_sakura(vec2 uv, vec3 sky) {
 
   if (uv.y < 0.46) {
     if (water) {
-      float fres = mix(0.4, 0.8, smoothstep(0.0, SAK_WATER, pw.y));
-      // By day a clear blue-green body under the sky's reflection.
-      vec3 wc = mix(u_c0 * 0.07, vec3(0.02, 0.055, 0.07) + A * 0.06, W) + col * fres;
+      float fres = mix(0.42, 0.85, smoothstep(0.0, SAK_WATER, pw.y));
+      // The reflection over a dark body (by day a clear blue-green), shimmering in soft horizontal bands
+      // where the ripples tilt the surface.
+      float band = 0.84 + 0.3 * smoothstep(0.25, 0.75, r1 * 0.55 + r2 * 0.45);
+      vec3 wc = mix(u_c0 * 0.07, vec3(0.02, 0.055, 0.07) + A * 0.06, W) + col * fres * band;
       // Wind slicks: patches where the surface roughens and the reflection dissolves.
       float slick = smoothstep(0.5, 0.8, vnoise(vec2(wu * 0.07 + 3.0, wv * 0.22 - t * 0.02)));
       wc = mix(wc, mix(hz * 0.3 + u_c0 * 0.05, H * 0.55 + A * 0.05, W), slick * 0.35);
       wc += mix(mix(hz, mt, 0.4) * 0.28, H * 0.22, W) * exp(-dyw / (2.0 * px));
       wc += kc * 0.03 * (1.0 + W) * smoothstep(0.62, 0.9, r2) * smoothstep(0.0, 0.04, dyw);
+      // A breath of mist lying on the far water, drifting slowly.
+      float mw = sc_n1(pw.x * 5.0 + t * 0.03);
+      wc = mix(wc, sak_gMs, exp(-dyw / 0.03) * (0.12 + 0.3 * mw) * sak_gM);
+      // Far-shore lanterns: their reflections drawn out into long streaks broken by the ripples.
+      float fli = floor(pw.x * 11.0);
+      float flh = hash11(fli * 3.7 + 1.0);
+      float flx = (fli + 0.5 + (flh - 0.5) * 0.5) / 11.0;
+      float fon = step(0.4 + 0.35 * kI, flh) * smoothstep(0.2, 0.3, abs(flx)) * sak_lampH(fract(flh * 13.7));
+      float fdx = (pw.x - flx) / (0.0022 + 0.03 * dyw);
+      wc += wm * exp(-fdx * fdx) * exp(-dyw / 0.035) * (0.15 + 0.5 * smoothstep(0.4, 0.8, r2)) * fon;
       // Glitter: crisp horizontal glints in a column under the moon (or the sun, wider when it is high).
       float gx = pm.x - mix(mc.x, (u_sun.x - 0.5) * a, sv);
       float wg = (0.012 + 0.22 * dyw) * (1.0 + 2.5 * max(u_sunElev, 0.0) * sv);
@@ -939,10 +1017,10 @@ vec3 scene_sakura(vec2 uv, vec3 sky) {
       float gh = hash21(gid);
       vec2 gf = fract(gs) - 0.5;
       float glint = step(0.9, gh) * smoothstep(0.5, 0.1, abs(gf.x) + abs(gf.y) * 1.5) * (0.5 + 0.5 * sin(t * (1.5 + 2.0 * gh) + gh * 40.0));
-      wc += kc * glit * (0.05 + glint * (1.3 - 0.5 * sv) * smoothstep(0.35, 0.7, r2)) * smoothstep(0.0, 0.015, dyw);
+      wc += kc * glit * (0.07 + 0.3 * smoothstep(0.3, 0.75, r2 * 0.7 + r1 * 0.3) * (1.0 - 0.7 * sv) + glint * (1.3 - 0.5 * sv) * smoothstep(0.35, 0.7, r2)) * smoothstep(0.0, 0.015, dyw);
       // Lantern light streaks: pagoda path and the stone lantern.
       float sx = pw.x - sak_pagodaX() - 0.02;
-      wc += wm * exp(-sx * sx / 0.0015) * smoothstep(0.35, 0.8, r1) * exp(-dyw / 0.05) * 0.1 * lampE;
+      wc += wm * exp(-sx * sx / 0.002) * (0.2 + smoothstep(0.35, 0.8, r1)) * exp(-dyw / 0.06) * 0.14 * lampE;
       float lx = xb - lanX;
       float ly = (lanY + 0.07) * ns - pn.y;
       if (ly > 0.0) {
@@ -956,12 +1034,12 @@ vec3 scene_sakura(vec2 uv, vec3 sky) {
       vec2 ph = hash22(pid + 3.3);
       float praft = smoothstep(0.45, 0.8, vnoise(vec2(wu * 0.25 + t * 0.005, wv * 0.2)));
       if (ph.x < 0.04 + 0.5 * praft) {
-        vec2 f = fract(pc) - 0.5 - (ph - 0.5) * 0.66;
-        float pa = ph.y * 6.2831;
-        f = mat2(cos(pa), sin(pa), -sin(pa), cos(pa)) * f;
-        float pd = length(f * vec2(1.0, 1.6)) - 0.11;
-        float pcv = smoothstep(0.025, -0.02, pd) * smoothstep(0.004, 0.03, dyw);
-        wc = mix(wc, mix(bl * (0.35 + 0.25 * ph.x) + mt * 0.04, bD * (K * 0.55 + A * 0.9) * (0.8 + 0.25 * ph.x), W), pcv * 0.85);
+        // (Cells are much wider than tall on screen, so a petal seen at a grazing angle is a squat
+        // ellipse a few pixels across.)
+        vec2 f = fract(pc) - 0.5 - (ph - 0.5) * 0.5;
+        float pd = length(f * vec2(1.0, 0.42)) - (0.08 + 0.05 * ph.y);
+        float pcv = smoothstep(0.035, -0.02, pd) * smoothstep(0.004, 0.03, dyw);
+        wc = mix(wc, mix(bl * (0.45 + 0.25 * ph.x) + mt * 0.05, bD * (K * 0.7 + A * 0.9) * (0.8 + 0.25 * ph.x), W), pcv * 0.85);
       }
       // Lily pads in loose rafts along both sides of the pond, clear of the timer in the middle: one pad
       // per cell of a grid that shrinks with distance (cells keep their foreshortened shape at any depth).
@@ -999,11 +1077,22 @@ vec3 scene_sakura(vec2 uv, vec3 sky) {
     if (abs(qt.x) < 0.75 && abs(qt.y) < 1.05) {
       bool rt = qt.y < 0.0;
       vec2 qq = rt ? vec2(qt.x + rip * amp * 1.2 / st, -qt.y) : qt;
-      float cap;
-      float td = sak_torii(qq, cap);
-      float cap2;
       // Lit edges: the offset copy picks the edges facing the light (moonlit rim at night, sun by day).
-      float tdr = sak_torii(qq - mix(vec2(0.035, 0.02), -normalize(L.xy) * 0.04, W), cap2);
+      // (Both evaluations share one loop body, for the shader compiler.)
+      vec2 toff = mix(vec2(0.035, 0.02), -normalize(L.xy) * 0.04, W);
+      float cap = 0.0;
+      float td = 0.0;
+      float tdr = 0.0;
+      for (int i = 0; i < 2; i++) {
+        float cp;
+        float di = sak_torii(qq - toff * float(i), cp);
+        if (i == 0) {
+          td = di;
+          cap = cp;
+        } else {
+          tdr = di;
+        }
+      }
       float edge = smoothstep(-0.03, 0.0, tdr) * (1.0 - cap * 0.5);
       vec3 tc = mix(vec3(0.42, 0.06, 0.05), u_c0 * 0.3, 0.35);
       tc = mix(tc, u_c0 * 0.12, cap);
@@ -1024,79 +1113,106 @@ vec3 scene_sakura(vec2 uv, vec3 sky) {
       }
     }
 
-    // Left bank beneath the big tree: grass tufts on its crest, fallen petals, the stone lantern.
-    float hb = 0.19 - 0.52 * xb * xb + 0.01 * (sak_n3(xb * 12.0) - 0.5);
-    float lean = 0.45 * sin(xb * 37.0) + 0.3 * sin(xb * 91.0 + 1.0);
-    float gcx = (xb - max(yb - hb, 0.0) * lean) * 230.0;
-    float gh2 = hash11(floor(gcx) * 1.7);
-    float gu = max(1.0 - abs(fract(gcx) - 0.5 - (gh2 - 0.5) * 0.3) * 2.0, 0.0);
-    float bh = (0.002 + 0.012 * gh2 * smoothstep(0.3, 0.75, sc_n1(xb * 34.0))) * step(0.3, gh2);
-    float bs = bh * 6.0 * gu * gu * 230.0;
-    float gnd = min(yb - hb, (yb - hb - bh * gu * gu * gu) / sqrt(1.0 + bs * bs));
-    float lamp;
-    float ld = sak_toro(ql, lamp);
-    float crestB = smoothstep(-0.005, 0.0, gnd);
-    vec3 gc = u_c0 * 0.07 + hz * 0.03;
-    gc += mix(mt, bl, 0.4) * 0.1 * crestB;
-    // Day: spring grass in soft blade strokes and patches, dappled by the big tree's shade (cast away
-    // from the sun), the sunlit blade tips catching the light.
-    float gt = vnoise(pn * vec2(260.0, 55.0));
-    float gp = sc_n1(pn.x * 16.0 + pn.y * 23.0 + 5.0) * 0.6 + sc_n1(pn.x * 7.0 - pn.y * 31.0) * 0.4;
-    vec3 gA = mix(vec3(0.2, 0.29, 0.1), vec3(0.3, 0.35, 0.12), gp) * (0.86 + 0.24 * gt);
-    float shx = xb - 0.08 + L.x * 0.3;
-    float shade = exp(-shx * shx / 0.025) * (0.85 - 0.6 * smoothstep(0.55, 0.75, gp)) * sak_gS;
-    vec3 gD = gA * (K * (0.25 + 0.65 * L.y) * (1.0 - 0.7 * shade) + A * 0.8) * (0.85 + 0.15 * smoothstep(-0.12, -0.01, gnd));
-    gD += K * vec3(0.3, 0.42, 0.14) * 0.3 * crestB * (1.0 - shade);
-    // Fallen petals (and a few tiny white flowers by day), thicker toward the water's edge.
-    vec2 sp = pn * vec2(1.0, 1.7) * 150.0;
-    vec2 sid = floor(sp);
-    vec2 sh2 = hash22(sid);
-    float speck = step(0.9 - 0.25 * smoothstep(0.3, 0.6, xb), sh2.x) * smoothstep(0.24, 0.1, length((fract(sp) - 0.5 - (sh2.yx - 0.5) * 0.5) * vec2(1.0, 1.5)));
-    speck *= smoothstep(-0.08, -0.005, gnd);
-    vec3 petD = mix(bD, vec3(1.0, 0.97, 0.9), step(0.85, sh2.y)) * (K * 0.6 * (1.0 - 0.6 * shade) + A);
-    gc += bl * (0.14 + 0.14 * sh2.y) * speck;
-    gc = mix(gc, mix(gD, petD, speck), W);
-    float lgp = length((vec2(xb, yb) - vec2(lanX, lanY)) * vec2(0.6, 1.4));
-    gc += wm * 0.14 * exp(-lgp / 0.05) * lampE;
-    col = mix(col, gc, sak_fill(gnd * ns));
-    // The stone lantern: dark stone at night (lit window); weathered granite by day.
-    float lsR = smoothstep(0.024, 0.036, ql.x);
-    float lside = mix(max(-L.x, 0.0), max(L.x, 0.0), lsR);
-    vec3 lc = u_c0 * 0.08 + hz * 0.06;
-    lc += mix(mt, vec3(0.8), 0.3) * 0.05 * lsR;
-    lc += wm * 0.14 * smoothstep(0.5, 0.0, abs(ql.y - 0.6)) * (1.0 - step(0.72, ql.y)) * sak_gOn;
-    vec3 lD = sak_sun(vec3(0.33, 0.32, 0.3) * (0.8 + 0.3 * gt), 0.15 + 0.55 * lside + 0.2 * L.y, 0.7);
-    lc = mix(lc, lD * (1.0 - 0.75 * lamp), W);
-    float lcov = sak_fill(ld * 0.12 * ns);
-    col = mix(col, lc, lcov);
-    col += wm * lamp * lcov * 1.25 * lampE;
+    // Left bank beneath the big tree: grass tufts on its crest, fallen petals, the stone lantern
+    // (skipped above the tallest grass blade and the lantern's top).
+    float lamp = 0.0;
+    if (yb < 0.22) {
+      float hb = 0.19 - 0.52 * xb * xb + 0.01 * (sak_n3(xb * 12.0) - 0.5);
+      float lean = 0.45 * sin(xb * 37.0) + 0.3 * sin(xb * 91.0 + 1.0);
+      float gcx = (xb - max(yb - hb, 0.0) * lean) * 230.0;
+      float gh2 = hash11(floor(gcx) * 1.7);
+      float gu = max(1.0 - abs(fract(gcx) - 0.5 - (gh2 - 0.5) * 0.3) * 2.0, 0.0);
+      float bh = (0.002 + 0.012 * gh2 * smoothstep(0.3, 0.75, sc_n1(xb * 34.0))) * step(0.3, gh2);
+      float bs = bh * 6.0 * gu * gu * 230.0;
+      float gnd = min(yb - hb, (yb - hb - bh * gu * gu * gu) / sqrt(1.0 + bs * bs));
+      float ld = sak_toro(ql, lamp);
+      float crestB = smoothstep(-0.005, 0.0, gnd);
+      vec3 gc = u_c0 * 0.07 + hz * 0.03;
+      gc += mix(mt, bl, 0.4) * 0.1 * crestB;
+      // Day: spring grass in soft blade strokes and patches, dappled by the big tree's shade (cast away
+      // from the sun), the sunlit blade tips catching the light.
+      float gt = vnoise(pn * vec2(260.0, 55.0));
+      float gp = sc_n1(pn.x * 16.0 + pn.y * 23.0 + 5.0) * 0.6 + sc_n1(pn.x * 7.0 - pn.y * 31.0) * 0.4;
+      vec3 gA = mix(vec3(0.2, 0.29, 0.1), vec3(0.3, 0.35, 0.12), gp) * (0.86 + 0.24 * gt);
+      float shx = xb - 0.08 + L.x * 0.3;
+      float shade = exp(-shx * shx / 0.025) * (0.85 - 0.6 * smoothstep(0.55, 0.75, gp)) * sak_gS;
+      vec3 gD = gA * (K * (0.12 + 0.85 * L.y) * (1.0 - 0.7 * shade) + A * 0.8) * (0.85 + 0.15 * smoothstep(-0.12, -0.01, gnd));
+      gD += K * vec3(0.3, 0.42, 0.14) * 0.3 * crestB * (1.0 - shade);
+      // Fallen petals (and a few tiny white flowers by day), thicker toward the water's edge.
+      vec2 sp = pn * vec2(1.0, 1.7) * 150.0;
+      vec2 sid = floor(sp);
+      vec2 sh2 = hash22(sid);
+      float speck = step(0.9 - 0.25 * smoothstep(0.3, 0.6, xb), sh2.x) * smoothstep(0.24, 0.1, length((fract(sp) - 0.5 - (sh2.yx - 0.5) * 0.5) * vec2(1.0, 1.5)));
+      speck *= smoothstep(-0.08, -0.005, gnd);
+      vec3 petD = mix(bD, vec3(1.0, 0.97, 0.9), step(0.85, sh2.y)) * (K * 0.6 * (1.0 - 0.6 * shade) + A);
+      gc += bl * (0.14 + 0.14 * sh2.y) * speck;
+      gc = mix(gc, mix(gD, petD, speck), W);
+      // The lantern's warm pool on the grass, with the blade tips around it catching its light.
+      float lgp = length((vec2(xb, yb) - vec2(lanX, lanY)) * vec2(0.6, 1.4));
+      gc += wm * (0.2 * exp(-lgp / 0.06) + 0.05 * exp(-lgp / 0.2)) * (1.0 + 0.8 * crestB) * lampE;
+      col = mix(col, gc, sak_fill(gnd * ns));
+      // The stone lantern: dark stone at night (lit window); weathered granite by day.
+      float lsR = smoothstep(0.024, 0.036, ql.x);
+      float lside = mix(max(-L.x, 0.0), max(L.x, 0.0), lsR);
+      vec3 lc = u_c0 * 0.08 + hz * 0.06;
+      lc += mix(mt, vec3(0.8), 0.3) * 0.05 * lsR;
+      lc += wm * 0.14 * smoothstep(0.5, 0.0, abs(ql.y - 0.6)) * (1.0 - step(0.72, ql.y)) * sak_gOn;
+      vec3 lD = sak_sun(vec3(0.33, 0.32, 0.3) * (0.8 + 0.3 * gt), 0.15 + 0.55 * lside + 0.2 * L.y, 0.7);
+      lc = mix(lc, lD * (1.0 - 0.75 * lamp), W);
+      float lcov = sak_fill(ld * 0.12 * ns);
+      col = mix(col, lc, lcov);
+      col += wm * lamp * lcov * 1.25 * lampE;
+    }
     float lg = length((ql - vec2(0.0, 0.6)) * vec2(1.0, 1.2));
     float fl = 0.9 + 0.1 * sin(t * 1.1) * sin(t * 1.7 + 1.0);
-    col += wm * (exp(-lg / 0.25) * 0.2 + exp(-lg / 1.1) * 0.05) * lampE * fl * (1.0 - lamp);
+    col += wm * (exp(-lg / 0.22) * 0.3 + exp(-lg / 0.8) * 0.1 + exp(-lg / 2.5) * 0.04) * lampE * fl * (1.0 - lamp);
 
     // Low bank with reeds in the lower right corner.
-    float xr = (0.5 * a - pn.x) / ns;
-    float hr = 0.065 - 0.6 * xr * xr + 0.008 * (sak_n3(xr * 16.0 + 3.0) - 0.5);
-    float rcx = xr * 140.0;
-    float rh = hash11(floor(rcx) * 2.3);
-    float ru = max(1.0 - abs(fract(rcx) - 0.5) * 2.0, 0.0);
-    float rhh = (0.01 + 0.03 * rh) * step(0.55, rh) * smoothstep(0.35, 0.1, xr);
-    float rs = rhh * 4.0 * ru * ru * ru * 2.0 * 140.0;
-    float rgnd = min(yb - hr, (yb - hr - rhh * ru * ru * ru * ru) / sqrt(1.0 + rs * rs));
-    float rtip = smoothstep(-0.005, 0.0, rgnd);
-    vec3 rc = u_c0 * 0.06 + mt * 0.05 * rtip;
-    vec3 rD = mix(vec3(0.13, 0.19, 0.08), vec3(0.3, 0.33, 0.14), rtip) * sak_gT;
-    col = mix(col, mix(rc, rD, W), sak_fill(rgnd * ns));
+    if (yb < 0.12) {
+      float xr = (0.5 * a - pn.x) / ns;
+      float hr = 0.065 - 0.6 * xr * xr + 0.008 * (sak_n3(xr * 16.0 + 3.0) - 0.5);
+      float rcx = xr * 140.0;
+      float rh = hash11(floor(rcx) * 2.3);
+      float ru = max(1.0 - abs(fract(rcx) - 0.5) * 2.0, 0.0);
+      float rhh = (0.01 + 0.03 * rh) * step(0.55, rh) * smoothstep(0.35, 0.1, xr);
+      float rs = rhh * 4.0 * ru * ru * ru * 2.0 * 140.0;
+      float rgnd = min(yb - hr, (yb - hr - rhh * ru * ru * ru * ru) / sqrt(1.0 + rs * rs));
+      float rtip = smoothstep(-0.005, 0.0, rgnd);
+      vec3 rc = u_c0 * 0.06 + mt * 0.05 * rtip;
+      vec3 rD = mix(vec3(0.13, 0.19, 0.08), vec3(0.3, 0.33, 0.14), rtip) * sak_gT;
+      col = mix(col, mix(rc, rD, W), sak_fill(rgnd * ns));
+    }
   }
 
-  // The framing cherry: shadowed inner blossom, limbs with bark, then the lit clumps.
+  // The framing cherry: limbs with bark, then the blossom clumps lit as soft masses.
   if (treeZone) {
     vec3 cr = sak_crownG(q);
     float env = cr.z;
     // Light of the blossom masses as a whole (from the crown's own gradient and depth).
     float depth = smoothstep(0.0, 0.12, -env);
     vec3 mn = normalize(vec3(cr.xy / max(length(cr.xy), 1e-5) * (1.0 - 0.8 * depth), 0.3 + depth));
-    float mlit = clamp(0.3 + 0.8 * dot(mn, mix(vec3(0.55, 0.66, 0.5), L, W)), 0.2, 1.05) * (1.0 - 0.3 * depth);
+    // Wrapped key light plus sky light from above; the heart and the undersides of the masses fall into shade.
+    float mlit = clamp(0.1 + 0.75 * dot(mn, mix(vec3(0.55, 0.66, 0.5), L, W)) + 0.35 * mn.y, 0.12, 1.05) * (1.0 - 0.4 * depth);
+    bool inCrown = env < 0.02;
+    if (inCrown) {
+      // Blossom colours for this time of day, shared by both clump layers. Night: pale, luminous pink under
+      // the moon with a faint warm uplight from the lanterns below. Day: the blossom albedo in sky shade
+      // (lilac) up to full sun (pink-white), with light shining through the petals near the sun and when
+      // the sun is low.
+      vec2 sd = pm - vec2((u_sun.x - 0.5) * a, u_sun.y);
+      float g = sak_gG;
+      // Shade is lit by the open sky above (the real sky, so it follows whatever colour the sky has).
+      vec3 su = texture2D(u_skyTex, vec2(0.3, 0.85)).rgb;
+      su = 2.0 * su * su;
+      sak_cL = mix(vec3(0.5, 0.62, 0.6), L, W);
+      // (Night shade keeps a rich plum-pink, never grey, whichever palette is active.)
+      sak_cDk = mix(bl * (bl * 0.2 + 0.07) + u_c1 * 0.14,bD * (mix(A, su, 0.5) * 0.95 + K * 0.15), W);
+      sak_cBr = mix(mix(bl, vec3(1.0, 0.9, 0.95), 0.1) * 1.02, bD * (K * 0.85 + A * 0.8), W);
+      sak_cRm = mix(mix(bl, vec3(1.0, 0.96, 0.98), 0.6) * 0.3, K * mix(bD, vec3(1.0, 0.8, 0.7), 0.4) * (0.25 + 0.6 * g), W);
+      sak_cCt = mix(mix(bl, vec3(0.8, 0.2, 0.35), 0.5), vec3(0.75, 0.2, 0.32) * (K * 0.5 + A), W);
+      sak_cGl = K * vec3(1.0, 0.72, 0.78) * exp(-dot(sd, sd) / 0.05) * 0.8 * sv * W + mt * bl * 0.04 * (1.0 - W);
+      sak_cUp = wm * lampE * 0.09 * smoothstep(0.85, 0.5, q.y);
+    }
     vec4 br = sak_branches(q);
     float wcov = sak_fill(br.x * ns);
     if (wcov > 0.0) {
@@ -1116,21 +1232,18 @@ vec3 scene_sakura(vec2 uv, vec3 sky) {
       bark += mix(mix(bl, u_c1, 0.5) * 0.06, bD * A * 0.1, W) * smoothstep(0.55, 0.85, q.y) * (0.5 + 0.5 * bl3);
       col = mix(col, bark, wcov);
     }
-    if (env < 0.02) {
-      // Blossom colours for this time of day, shared by both clump layers. Night: moonlit pink. Day: the
-      // blossom albedo in sky shade (lilac) up to full sun (pink-white), glowing near the sun disc.
-      vec2 sd = pm - vec2((u_sun.x - 0.5) * a, u_sun.y);
-      sak_cL = mix(vec3(0.5, 0.62, 0.6), L, W);
-      sak_cDk = mix(mix(bl * 0.13, u_c1 * 0.3, 0.35), bD * (A * 0.72 + K * 0.1), W);
-      sak_cBr = mix(bl, bD * (K * 0.78 + A * 0.85), W);
-      sak_cRm = mix(mix(bl, vec3(1.0, 0.96, 0.98), 0.55), K * bD * (0.9 + 0.9 * sak_gG), W) * 0.3;
-      sak_cCt = mix(mix(bl, vec3(0.8, 0.2, 0.35), 0.5), vec3(0.75, 0.2, 0.32) * (K * 0.5 + A), W);
-      sak_cSg = bD * K * exp(-dot(sd, sd) / 0.02) * sv * W * 0.45;
+    if (inCrown) {
+      // thin: the crown's outer layer (light passes through it); mrim: its rim turned toward the key light.
+      float thin = 1.0 - depth;
+      float mrim = smoothstep(0.2, 0.85, dot(cr.xy / max(length(cr.xy), 1e-5), normalize(sak_cL.xy))) * thin * thin;
       vec4 c1;
       vec4 c2;
-      sak_clumps(q, c1, c2);
-      if (c2.z > 0.0) col = sak_clump(col, q, c2, ns, mlit, 0.82);
-      if (c1.z > 0.0) col = sak_clump(col, q, c1, ns, mlit, 1.0);
+      sak_clumps(q, cr, c1, c2);
+      // One loop body for both clumps, back one first (half the code for the shader compiler).
+      for (int i = 0; i < 2; i++) {
+        vec4 c = i == 0 ? c2 : c1;
+        if (c.z > 0.0) col = sak_clump(col, q, c, ns, vec3(mlit, thin, mrim));
+      }
     }
   }
   return col;

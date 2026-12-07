@@ -63,7 +63,7 @@ function currentLight() {
 function applyTimeOfDay(ms) {
   const light = currentLight();
   background.setTimeOfDay?.(light, ms);
-  particles?.setDaylight?.(light.day);
+  particles?.setDaylight?.(light.day, light, ms);
   document.documentElement.dataset.tod = light.label;
 }
 

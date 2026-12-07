@@ -1,13 +1,18 @@
-// Scene: Misty forest (theme: forest). Layered conifer ridges receding into drifting valley fog, a
-// log cabin with a warm window and a thread of smoke on a near ridge (a deer grazing at the edge of
-// its clearing by day), a fire lookout on a far crest, tall textured foreground spruces framing the
-// right edge, and ferns, grass and fireweed along the bottom. It follows the time of day: a veiled
-// moon and moonlit mist at night; lavender ridges, rose-lit crowns and glowing mist with god-rays
-// from a low sun on the left at dawn; crisp sunlit canopies with blue-green shade, drifting cloud
-// shadows, a few golden larches, birds and a circling hawk by day; and orange-gold crests over violet
-// hollows, warm haze and silhouetted ridges at dusk. Every silhouette is anti-aliased analytically
-// (~1 px) at full resolution. The ridges and the two spruces each share one loop body so the D3D
-// compile stays small.
+// Scene: Misty forest (theme: forest). Layered conifer ridges stepping back into soft, luminous valley
+// fog, with clear value steps between them (distant ridges settle just under the real sky behind
+// their crests). Each ridge is a crest of conifers over further tree lines that wander down its
+// slope, their spires rising out of a misty (by day, shadowed) under-storey and settling into an even
+// mass further down. A log cabin with a warm window and a thread of smoke on a near ridge (a deer
+// grazing at the edge of its clearing by day), a fire lookout on a far crest, tall textured
+// foreground spruces framing the right edge, and ferns, grass and fireweed along the bottom. It
+// follows the time of day: a veiled moon and moonlit mist at night; at dawn cool blue-lavender ridges
+// in rose-gold mist, the low sun hidden behind the left hill flooding the air around it and slanting
+// through the mist in soft shafts; by day muted sunlit conifer greens over blue-green shade, blue
+// distance, drifting cloud shadows, a few golden larches, birds and a circling hawk; at dusk violet
+// ridges with only their crests lit orange-gold and warm haze toward the sun on the right. Every
+// silhouette is anti-aliased analytically (~1 px) at full resolution. The ridges and the two spruces
+// each share one loop body so the D3D compile stays small; ridges hidden behind a nearer ridge are
+// lifted out of the way so their trees take early exits.
 // GLSL rules: GLSL ES 1.00, every helper in this file is prefixed "for_", entry point scene_forest(uv, sky).
 export default {
   key: 'forest',
@@ -21,8 +26,9 @@ float for_gw;   // sunrise / sunset warmth 0..1
 float for_hw;   // 0 night .. 1 day or sunrise / sunset: tones follow the real sky instead of the palette
 float for_lx;   // key light side: -1 from the left (moon, morning sun) .. +1 from the right (evening sun)
 float for_kf;   // front light: 0 with a low sun in frame (backlit silhouettes) .. 1 with the sun high
-float for_pv;   // stand patches (screen-space noise, shared by every ridge's canopy)
-float for_rows; // canopy rows drawn under each crest (more texture by day)
+float for_gq;   // low-sun look: 0 day (whole sun-facing slopes lit) .. 1 sunrise / sunset (crests and edges only)
+float for_mz;   // mist among the trees: 0 clear (shade under the canopy) .. 1 misty hours
+vec3 for_mc;    // that mist's colour
 vec3 for_dkN;   // night tones from the theme palette: nearest foliage, haze, cool far haze
 vec3 for_hzN;
 vec3 for_hzF;
@@ -55,7 +61,7 @@ vec3 for_skyAt(vec2 q) { vec3 v = texture2D(u_skyTex, clamp(q, 0.0, 1.0)).rgb; r
 // fill plus the key light times ndl (how much it faces the sun), then fades into the real sky.
 vec3 for_lit(float a, float f, float nsh, float ndl) {
   vec3 n = mix(for_dkN, mix(for_hzN, for_hzF, f), a) * nsh;
-  vec3 d = mix((for_sh + for_li * max(ndl, 0.0)) * nsh, mix(for_hzC, for_hzD, a * a), a * a * (1.6 - 0.6 * a));
+  vec3 d = mix((for_sh + for_li * max(ndl, 0.0)) * nsh, mix(for_hzC, for_hzD, a * a), a * (0.45 + 0.55 * a));
   return mix(n, d, for_hw);
 }
 
@@ -72,6 +78,19 @@ float for_ground(float x, float base, float env, vec3 m1, vec3 m2, float wob, fl
   float b2 = m2.x * exp(-d2 * d2);
   slope = (env * 1.55 * pow(au, 0.55) * sign(u) * step(abs(u), 1.25) - 2.0 * (b1 * d1 / m1.z + b2 * d2 / m2.z)) / span;
   return base + env * pow(au, 1.55) + b1 + b2 + wob * (for_n2(x * 2.2 + seed * 13.7) - 0.5);
+}
+
+// Ground line of ridge fi (0 far .. 3 near) at this pixel: G = (base, valley rise, wobble, parallax
+// depth), A / B = its two designed masses (amplitude, centre, width). The near ridge levels out into
+// the cabin's clearing (at cabX, ground height gc). slope returns its gradient.
+float for_ridgeGround(vec2 uv, float fi, float cabX, float gc, out float slope) {
+  vec4 G = for_pick(vec4(0.35, 0.06, 0.04, 0.12), vec4(0.3, 0.04, 0.045, 0.25), vec4(0.2, 0.05, 0.04, 0.42), vec4(0.105, 0.09, 0.035, 0.62), fi);
+  vec4 A = for_pick(vec4(0.06, 0.62, 0.35, 0.04), vec4(0.15, -0.72, 0.36, 0.03), vec4(0.2, 1.05, 0.6, 0.035), vec4(0.17, -1.0, 0.38, 0.06), fi);
+  vec2 B = for_pick(vec4(-0.8, 0.3, 0.0, 0.0), vec4(0.4, 0.25, 0.0, 0.0), vec4(-0.12, 0.16, 0.0, 0.0), vec4(0.42, 0.2, 0.0, 0.0), fi).xy;
+  vec2 p = sc_world(uv, G.w);
+  float g = for_ground(p.x, G.x, G.y, A.xyz, vec3(A.w, B), G.z, fi + 1.0, slope);
+  float kd = (p.x - cabX) / 0.05;
+  return mix(g, gc, exp(-kd * kd) * step(2.5, fi));
 }
 
 // One conifer standing at (cx, gy): height th, half-width w at its lowest skirt, n tiers of branch
@@ -98,7 +117,9 @@ float for_tree(vec2 p, float cx, float gy, float th, float w, float n, out float
   float wz = clamp(0.5 + e * th / (n * px), 0.0, 1.0);
   float cov = mix(clamp(0.5 + (hD - ax) / g, 0.0, 1.0) * step(1.0, zr), clamp(0.5 + (hU - ax) / g, 0.0, 1.0) * step(0.0, zr), wz) * step(s, 1.0);
   float d = (mix(hD, hU, wz) - ax) / g;
-  rim = cov * clamp(1.0 - d / 2.2, 0.0, 1.0) * (0.65 + 0.35 * sign(dx) * for_lx);
+  // rims all round by moonlight / a high sun; only on the side facing a low sun
+  float fsd = sign(dx) * for_lx;
+  rim = cov * clamp(1.0 - d / 2.2, 0.0, 1.0) * mix(0.65 + 0.35 * fsd, 1.3 * step(0.0, fsd), for_gq);
   return cov;
 }
 
@@ -132,48 +153,38 @@ float for_stand(vec2 p, float gy, float slope, vec4 st, float seed, vec2 cl, out
   return max(a, b);
 }
 
-// Canopy on a ridge's slope below its crest stand: staggered rows of small conifer crowns that
-// follow the ground line, lit on the flank facing the key light and sinking into shade toward their
-// bases (so rows meet without seams), dark gaps between them. Loop-free. Returns (shade, lit):
-// shade ~ -0.2..0.2 around the body colour, lit = lit crown amount for a rim tint. Fades out where
-// the rows get only a few pixels tall (no grain on the farthest ridges) and in the clearing cl.
-vec2 for_canopy(vec2 p, float g, vec4 st, float seed, vec2 cl, float px) {
-  float rh = st.y * 0.42;
-  float d = g - p.y - st.y * 0.12;
-  if (d < 0.0 || d > rh * for_rows) return vec2(0.0);
-  float rz = d / rh;
-  float row = floor(rz);
-  float fy = fract(rz);
-  float cw = rh * 0.72;
-  float xs = p.x / cw + row * 0.5 + seed * 3.7 + hash11(row * 7.13 + seed) * 0.37;
-  float cell = floor(xs);
-  float h = hash11(cell * 1.71 + row * 12.97 + seed * 5.3);
-  float h2 = fract(h * 23.7 + 0.31);
-  float dx = (fract(xs) - 0.5 - (h2 - 0.5) * 0.4) * cw;
-  // Stands: blotches of denser, fresher growth and sparser, darker patches (open gaps by day).
-  float pv = for_pv;
-  // apexes drop by up to a third of a row (half by day) so the rows never read as straight lines
-  float ay = (fy - mix(0.36, 0.5, for_hw) * h) * rh;
-  float hw = ay * (0.3 + 0.12 * h2 + 0.1 * pv) * (1.0 + 0.4 * for_dw);
-  // tiered flanks: shallow notches where the branch whorls step out
-  hw *= 1.0 - 0.14 * fract(ay / rh * (2.6 + h));
-  float crown = clamp(0.5 + (hw - abs(dx)) / (1.1 * px), 0.0, 1.0) * step(0.0, ay) * step(0.16 - 0.1 * for_dw + 0.9 * for_hw * (0.4 - pv), h);
-  float side = clamp(0.5 + for_lx * dx / max(2.0 * hw, 1e-4), 0.0, 1.0);
-  float base = smoothstep(0.3, 1.0, fy);
-  float lit = crown * side * side * (1.0 - base);
-  float shade = mix(-0.13 - 0.14 * for_hw, mix((0.2 + 0.1 * for_hw) * side + 0.1 * (h2 - 0.5) * for_dw, -0.13 - 0.06 * for_hw, base), crown)
-              + 0.2 * (pv - 0.5) * for_hw;
-  // By day the texture is strongest under a raking sun and just below the crest.
-  float k = mix(1.0, mix(1.0, 0.55, for_kf) * mix(1.0, 0.25, smoothstep(1.5, 6.0, rz)) * smoothstep(0.012, 0.06, st.y), for_hw);
-  // strongest just under the crest, fading over the rows; off where tree tops get tiny
-  float vis = smoothstep(4.0 * px, 10.0 * px, rh) * smoothstep(0.0, 0.5 * rh, d) * (1.0 - smoothstep(for_rows - 2.0, for_rows, rz))
-            * max(smoothstep(cl.y, cl.y + 0.03, abs(p.x - cl.x)), smoothstep(1.5, 2.5, rz));
-  return vec2(shade, lit) * vis * k;
+// Canopy on a ridge's slope: further tree lines stepping down the hill below the crest stand (the
+// same conifers as for_stand, in rows that wander off the contour), each row's spires rising out of
+// the dense foliage at its foot into the misty (by day, shadowed) under-storey of the row above.
+// The rows are strongest just under the crest and settle into an even mass further down, so a slope
+// reads as layered tree lines rather than a stamped pattern. Returns (lit, under): lit = rim light on
+// a row's sun-facing edges, under = the open gap between rows (0 foliage .. 1). Fades to the averages
+// where the rows get only a few pixels tall and in the clearing cl.
+vec2 for_canopy(vec2 p, float g, float slope, vec4 st, float seed, vec2 cl, float px) {
+  float rh = st.y * 0.9;
+  vec2 avg = vec2(0.1, 0.45);
+  float d = g - p.y;
+  float vis = smoothstep(6.0 * px, 16.0 * px, rh) * smoothstep(cl.y, cl.y + 0.03, abs(p.x - cl.x));
+  // the crest stand's own trees fade into the mist at their feet too
+  if (d < 0.0) return mix(avg, vec2(0.0, smoothstep(-0.8 * st.y, 0.0, d)), vis);
+  // (rows deep down the slope have settled into the even mass: skip them)
+  if (vis <= 0.0 || d > 5.5 * rh) return avg;
+  // rows wander off the contour, closing up and spreading apart like real stands
+  float wob = rh * 0.9 * (sc_n1(p.x / (rh * 3.0) + seed * 7.0 + d / (rh * 3.5)) - 0.5);
+  float dw = d + wob;
+  float k = floor(dw / rh);
+  float s0 = dw / rh - k;
+  float rim;
+  float vr;
+  float tr = for_stand(p, g - (k + 1.0) * rh + wob, slope, vec4(st.x * 2.0, st.y * 0.95, st.z, st.w - 1.0), seed + k * 0.731 + 0.5, cl, rim, vr);
+  // dark spires above, ground mist (by day, shade) at their feet and in the gaps between them
+  vec2 r = mix(vec2(0.0, 1.0), vec2(rim * smoothstep(1.0, 0.8, s0), smoothstep(-0.85, 0.0, s0 - 1.0)), tr);
+  return mix(avg, r, vis * exp(-0.45 * k) * smoothstep(5.5 * rh, 4.0 * rh, d));
 }
 
 // One forested ridge on ground line g: a hazier back stand peeking between the trees of the front
-// stand (bk = 1; pass a literal 0 to drop it on the farthest ridge), both rim-lit. cov returns the
-// front coverage.
+// stand (bk = 1; pass a literal 0 to drop it on the farthest ridge), both rim-lit, over the canopy
+// rows of its slope (for_canopy). cov returns the front coverage.
 // tn = aerial depth (front, back) and night far-haze mix (front, back); add = extra light (moon glow).
 vec3 for_ridge(vec3 col, vec2 p, float g, float slope, vec4 st, float seed, vec2 cl, vec4 tn, vec3 add, vec3 rimC, float bk, out float cov) {
   float px = 1.0 / u_res.y;
@@ -181,7 +192,7 @@ vec3 for_ridge(vec3 col, vec2 p, float g, float slope, vec4 st, float seed, vec2
   float fs = smoothstep(-0.25, 0.35, -slope * for_lx);
   float sh = 0.86 + 0.34 * fs;
   float nd = mix(fs * fs * 0.6, 0.3 + 0.7 * fs, for_kf);
-  vec3 back = for_lit(tn.y, tn.w, sh, nd * 0.8) + add * 1.25;
+  vec3 back = for_lit(tn.y, tn.w, sh, nd * mix(0.8, 0.5, for_gq)) + add * 1.25;
   float rim;
   float vr;
   float hb = 0.3 * st.y;
@@ -195,32 +206,44 @@ vec3 for_ridge(vec3 col, vec2 p, float g, float slope, vec4 st, float seed, vec2
   float ff = for_below(p.y, g + 0.05 * st.y, px);
   float tr = for_stand(p, g, slope, st, seed, cl, rim, vr);
   cov = max(tr, ff);
-  vec2 cn = for_canopy(p, g, st, seed, cl, px);
+  vec2 cn = for_canopy(p, g, slope, st, seed, cl, px);
   float dz = smoothstep(g - 0.01, g - 0.16, p.y) * 0.7;
-  vec3 body = for_lit(mix(tn.x, tn.y, dz), mix(tn.z, tn.w, dz), sh * (1.0 + cn.x), nd * (1.0 + 1.8 * cn.x) + cn.y * 0.6) + add * (1.0 + 0.36 * dz);
+  float a = mix(tn.x, tn.y, dz);
+  // Crowns: by day their sun-facing edges catch the light; under a low sun only the crest does, so
+  // the slopes stay cool below a warm-lit skyline ...
+  float crest = 1.0 - smoothstep(0.0, 0.7 * st.y + 0.008, g - p.y);
+  float ndc = nd * mix((0.8 + 0.6 * cn.x) * (1.0 + 0.3 * crest), 0.6 * crest, for_gq);
+  vec3 crown = for_lit(a, mix(tn.z, tn.w, dz), sh, ndc) + add * (1.0 + 0.36 * dz);
+  // ... over an under-storey of deep shade, filled with luminous mist in the misty hours.
+  vec3 body = mix(crown, mix(crown * 0.7, mix(crown, for_mc, 0.25 + 0.35 * a), for_mz), cn.y);
+  body += rimC * cn.x * 0.5 * for_dw * (1.0 - for_gq);
   // Trees vary: darker firs and fresher spruces, and by day the odd golden larch on the near ridges.
   vec3 tint = vec3(1.0 + (vr - 0.5) * mix(0.16, 0.45, for_dw));
-  tint = mix(tint, vec3(2.0, 1.25, 0.55), smoothstep(0.91, 0.93, vr) * step(0.035, st.y) * for_dw);
+  tint = mix(tint, vec3(2.0, 1.25, 0.55), smoothstep(0.91, 0.93, vr) * step(0.035, st.y) * for_dw * (1.0 - for_gq));
   body *= mix(vec3(1.0), tint, tr * (1.0 - ff));
-  col = mix(col, body + rimC * cn.y * 0.35, cov);
+  col = mix(col, body, cov);
   col += rimC * rim * (1.0 - fb);
   return col;
 }
 
-// Drifting fog bank filling the valley up to about ref (valley fog lies level, so ridges rise out
-// of it): a soft billowing top between ref and ref + thick, dense below, and a thin haze tail
-// above. lit returns the shading: bright along the lit tops, softly mottled inside.
+// Drifting fog filling the valley up to about ref (valley fog lies level, so ridges rise out of it):
+// dense below, thinning through a deep, soft, slowly billowing top into a faint haze tail, so it
+// reads as air rather than a cut-out shape. lit returns the sunlit upper layer (a broad glow, never
+// a rim line), softly mottled.
 float for_fog(vec2 p, float ref, float thick, float seed, float spd, out float lit) {
+  lit = 0.0;
+  // (nothing left of the haze tail this far above the billows)
+  if (p.y > ref + 5.0 * thick) return 0.0;
   float t = u_time;
-  float x = p.x * 2.4 + seed * 7.31 - t * spd;
-  float top = ref + thick * (0.15 + for_n2(x));
-  float h = (top - p.y) / (thick * 0.45);
-  float d = smoothstep(-1.0, 1.4, h);
-  d += 0.22 * exp(min(h, 0.0) * 0.6) * (1.0 - d);
-  float n = sc_n1(p.x * 5.0 + p.y * 13.0 - t * spd * 1.7 + seed * 3.1);
-  float bank = 0.4 + 0.6 * sc_n1(p.x * 1.3 + seed * 4.1 - t * spd * 0.5);
-  lit = exp(-h * h * 0.5) * 0.7 + n * 0.3;
-  return d * (0.75 + 0.25 * n) * bank;
+  float x = p.x * 1.9 + seed * 7.31 - t * spd;
+  float top = ref + thick * (0.1 + 0.9 * for_n2(x));
+  float h = (top - p.y) / thick;
+  float d = smoothstep(-0.6, 1.6, h);
+  d += 0.2 * exp(min(h, 0.0) * 1.4) * (1.0 - d);
+  float n = sc_n1(p.x * 4.5 + p.y * 11.0 - t * spd * 1.7 + seed * 3.1);
+  float bank = 0.45 + 0.55 * sc_n1(p.x * 1.2 + seed * 4.1 - t * spd * 0.5);
+  lit = smoothstep(-0.8, 0.5, h) * (1.0 - 0.45 * smoothstep(0.5, 2.0, h)) * (0.8 + 0.2 * n);
+  return d * (0.72 + 0.28 * n) * bank;
 }
 
 // Moon with limb darkening, faint maria and a thin veil of cloud, plus a layered halo (vis fades it by day).
@@ -524,8 +547,7 @@ vec3 scene_forest(vec2 uv, vec3 sky) {
   for_hw = hw;
   for_lx = mix(-1.0, clamp((u_sun.x - 0.5) * 5.0, -1.0, 1.0), hs);
   for_kf = smoothstep(0.02, 0.55, u_sunElev);
-  for_rows = mix(3.0, 14.0, hw);
-  for_pv = vnoise(vec2(uv.x * asp * 7.0, uv.y * 11.0));
+  for_gq = smoothstep(0.2, 0.55, gw) * (1.0 - 0.5 * for_kf);
   // Valley mist: thick at sunrise, burning off toward midday; a warm haze lingers at dusk.
   float fa = mix(1.0, mix(0.24, 1.05, u_dawn * (1.0 - smoothstep(0.12, 0.7, u_sunElev))) + 0.5 * gw, hw);
 
@@ -535,33 +557,40 @@ vec3 scene_forest(vec2 uv, vec3 sky) {
   vec3 moonTint = mix(vec3(0.84, 0.91, 1.0), u_a1, 0.1);
   vec3 hz = base * 0.55 + acc * 0.045;
   hz = mix(hz, vec3(sc_luma(hz)), 0.25) * (0.78 + 0.3 * energy);
-  vec3 dark = u_c0 * 0.3 + base * 0.04;
+  vec3 dark = u_c0 * 0.32 + base * 0.065;
   vec3 warm = vec3(1.0, 0.62, 0.3);
   for_dkN = dark;
   for_hzN = hz;
   // Distant ridges read cooler and paler through the moonlit air.
   for_hzF = mix(hz, vec3(sc_luma(hz)) * vec3(0.85, 1.0, 1.12), 0.35) + moonTint * 0.012;
-  // Daylight foliage (lightly theme-tinted conifer green): blue-green in shade and fresh yellow-green
-  // where it faces the sun by day. Around sunrise / sunset the shade turns violet (lavender at dawn)
-  // and the sun-facing flanks, crowns and rims glow orange-gold at dusk or rose-peach at dawn.
-  vec3 alb = mix(vec3(0.12, 0.2, 0.065), base * 1.4 + acc * 0.05, 0.1);
+  // Daylight foliage (lightly theme-tinted conifer green): deep blue-green in shade and a muted,
+  // warm olive where it faces the sun by day. Around sunrise / sunset the shade turns cool violet
+  // (blue-lavender at dawn) and only the sun-facing crowns and rims glow orange-gold (rose-peach at dawn).
+  vec3 alb = mix(vec3(0.13, 0.2, 0.09), base * 1.2 + acc * 0.05, 0.1);
   float sunUp = smoothstep(-0.04, 0.1, u_sunElev);
   // Soft cloud shadows drifting over the hills by day.
   vec2 pc = sc_world(uv, 0.3);
-  float cs = 1.0 - 0.5 * dw * smoothstep(0.45, 0.72, vnoise(vec2(pc.x * 2.6 - t * 0.011, pc.y * 7.0 + 3.0))) * step(uv.y, 0.6);
+  float cs = 1.0 - 0.45 * dw * smoothstep(0.45, 0.72, vnoise(vec2(pc.x * 2.6 - t * 0.011, pc.y * 7.0 + 3.0))) * step(uv.y, 0.6);
   // (gp: the sunrise / sunset colouring takes over quickly near the horizon, so a mid-morning sun
   // still reads as warm-tinted green rather than khaki)
   float gp = smoothstep(0.25, 0.85, gw);
-  for_sh = mix(alb * vec3(0.32, 0.46, 1.0), mix(vec3(0.07, 0.04, 0.11), vec3(0.055, 0.055, 0.14), u_dawn), gp);
-  for_li = mix(alb * mix(vec3(2.5, 2.3, 1.45), vec3(2.4, 1.9, 1.1), gw), mix(vec3(0.9, 0.42, 0.13), vec3(0.95, 0.56, 0.48), u_dawn), gp) * sunUp * cs;
+  for_sh = mix(alb * vec3(0.3, 0.42, 0.85), mix(vec3(0.075, 0.05, 0.12), vec3(0.06, 0.065, 0.15), u_dawn), gp);
+  for_li = mix(alb * mix(vec3(1.9, 1.55, 0.88), vec3(2.3, 1.45, 0.62), smoothstep(0.0, 0.5, gw)), mix(vec3(1.05, 0.46, 0.15), vec3(1.0, 0.58, 0.45), u_dawn), gp) * sunUp * cs;
   for_amb = mix(sc_ambient(), mix(vec3(0.42, 0.28, 0.42), vec3(0.34, 0.34, 0.56), u_dawn), gw * 0.7);
   for_key = K * sunUp * cs;
   for_gw = gw;
-  // At sunrise / sunset the air glows warm toward the sun's side and turns mauve / lavender away from it.
+  // Aerial perspective. Far air is the real sky just above the horizon, glowing toward the sun at
+  // sunrise / sunset; the mid-distance air is cooler and deeper (shadowed valleys), mauve at dusk and
+  // lavender at dawn.
+  // (H2: the sky right behind the far crests, so distant ridges settle just under it, never paler)
+  vec3 H2 = for_skyAt(vec2(uv.x, 0.47));
   float hl = sc_luma(H);
+  float h2l = sc_luma(H2);
   float sx = exp(-abs(uv.x - u_sun.x) * 2.2) * gw * hs;
-  for_hzD = H * mix(0.9, 0.8, dw) + (H - hl) * 0.7 * gw + K * sx * 0.4;
-  for_hzC = mix(H * mix(0.66, 0.8, dw), hl * mix(vec3(1.0, 0.72, 1.0), vec3(0.84, 0.8, 1.22), u_dawn), gw * 0.9) + K * sx * 0.1;
+  // (Ks: a low sun's glow in the air, a deeper gold than its key light)
+  vec3 Ks = K * mix(vec3(1.0), vec3(1.1, 0.76, 0.5), gw);
+  for_hzD = H2 * 0.9 + (H2 - h2l) * 0.5 * gw + Ks * sx * 0.3;
+  for_hzC = mix(H2 * 0.68, h2l * mix(vec3(0.82, 0.6, 1.1), vec3(0.68, 0.74, 1.25), u_dawn) * 0.75, gw) + Ks * sx * 0.08;
 
   // Moon high on the left; soft rays fan from the key light (the moon at night, the sun by day).
   vec2 pm = sc_world(uv, 0.05);
@@ -573,20 +602,27 @@ vec3 scene_forest(vec2 uv, vec3 sky) {
   vec2 dr = pm - (hs > 0.5 ? sunW : mc);
   float mr = length(dr);
   float ang = atan(dr.y, dr.x);
-  float ray = 0.6 * sc_n1(ang * 11.0 + t * 0.03) + 0.4 * sc_n1(ang * 29.0 + 7.0 - t * 0.04);
+  float ray = 0.6 * sc_n1(ang * 7.0 + t * 0.02) + 0.4 * sc_n1(ang * 17.0 + 7.0 - t * 0.03);
   float amp = (2.0 * hs - 1.0) * (2.0 * hs - 1.0) * mix(1.0, 0.3 + 1.1 * gw, hs);
   // down from the moon at night; by day fanning sideways from a low sun, steeper as it climbs
   float rs = -dr.y / max(mr, 1e-3);
-  ray = smoothstep(0.4, 0.95, ray) * mix(smoothstep(0.05, 0.45, rs), smoothstep(-0.3, 0.05, rs) * smoothstep(mix(0.8, 1.6, for_kf), mix(0.4, 1.2, for_kf), rs), hs)
+  ray = smoothstep(0.35, 0.9, ray) * mix(smoothstep(0.05, 0.45, rs), smoothstep(-0.3, 0.05, rs) * smoothstep(mix(0.8, 1.6, for_kf), mix(0.4, 1.2, for_kf), rs), hs)
       * smoothstep(0.03, 0.25, mr) * exp(-mr * mix(1.1, 0.8, hs)) * amp;
   // Sunlight glowing through the mist around a low sun.
-  vec3 sg = K * exp(-length(pm - sunW) * 2.2) * hs * (0.1 + 0.6 * gw);
-  // Mist: moonlit silver at night, sky-white by day; around sunrise / sunset it glows warm toward
-  // the sun and turns lavender (dawn) or rose (dusk) away from it.
-  vec3 fogG = mix(hl * mix(vec3(1.12, 0.8, 0.98) * 1.3, vec3(1.05, 0.9, 1.16) * 1.6, u_dawn), K * 0.75 + H * 0.35, min(sx * 1.5, 1.0));
+  vec3 sg = Ks * exp(-length(pm - sunW) * 2.2) * hs * (0.1 + 0.6 * gw);
+  // Mist: moonlit silver at night, sky-white by day; around sunrise / sunset it glows warm gold
+  // toward the sun and turns lavender (dawn) or rose (dusk) away from it, a little richer than the
+  // sky it is lit by.
+  vec3 fogG = mix(hl * mix(vec3(1.1, 0.78, 1.02), vec3(1.0, 0.84, 1.15), u_dawn) * 1.4, Ks * 0.95 + H * 0.45, min(sx * 1.6, 1.0));
+  fogG = max(mix(vec3(sc_luma(fogG)), fogG, 1.3), 0.0);
   vec3 fogCol = mix(mix(hz * 1.75, vec3(sc_luma(hz * 1.75)) * vec3(0.88, 1.0, 1.08), 0.3) + moonTint * (0.025 + ml * 0.13),
-                    mix(H * 0.8 + K * 0.22, fogG, gw * 0.85), hw);
-  vec3 rimCol = mix(hz * 0.8 + acc * 0.05 + moonTint * (0.03 + ml * 0.16), K * (0.16 + 0.6 * gw), hw);
+                    mix(H * 0.85 + K * 0.2, fogG, gw * 0.9), hw);
+  // (a low sun's rim is a deeper, more saturated gold than its key light)
+  vec3 rimCol = mix(hz * 0.8 + acc * 0.05 + moonTint * (0.03 + ml * 0.16), K * (0.16 + 0.6 * gw) * mix(vec3(1.0), vec3(1.15, 0.8, 0.5), for_gq), hw);
+  // (mist down among the trees lies in their shade: dimmer and cooler than the open valley fog)
+  for_mc = mix(fogCol, for_hzC * 1.3, 0.5 * hw);
+  float fb = min(fa, 1.15);
+  for_mz = clamp(mix(0.42, 0.1 + 0.55 * gw, hw) * fb, 0.0, 1.0);
 
   vec3 col = sky;
   float mist = smoothstep(0.62, 0.3, uv.y);
@@ -640,37 +676,39 @@ vec3 scene_forest(vec2 uv, vec3 sky) {
     float lit;
     float fd;
     // Distant range, barely there, with a fine fuzz of forest on its crest.
-    col = mix(col, mix(for_lit(1.0, 1.0, 1.1, 0.5), fogCol, 0.45), for_below(p0.y, g0 + 0.003 * sc_n1(p0.x * 420.0), px) * mix(0.3, 0.5, hw));
+    col = mix(col, mix(for_lit(1.0, 1.0, 1.1, 0.5), fogCol, 0.45), for_below(p0.y, g0 + 0.0028 * sc_n1(p0.x * 170.0), px) * mix(0.3, 0.5, hw));
 
     // The four forested ridges, far to near, each behind a drifting fog bank (one loop body keeps
-    // the compile small). Per ridge: G = (base, valley rise, wobble, parallax depth), A / B.xy = its
-    // two designed masses (amplitude, centre, width), B.zw / C = fog (level, level mix, thickness,
-    // drift, density, lit tops), D = (fog god-ray gain, moon glow, rim gain, back stand), ST = stand
-    // (trees per unit, tallest, width, tiers), TN = aerial depths (see for_ridge).
+    // the compile small). Ground lines: see for_ridgeGround. Per ridge: B = fog (level, level mix),
+    // C = fog (thickness, drift, density, lit tops), D = (fog god-ray gain, moon glow, rim gain, back
+    // stand), ST = stand (trees per unit, tallest, width, tiers), TN = aerial depths (see for_ridge).
     float gc = for_ground(cabX, 0.105, 0.09, vec3(0.17, -1.0, 0.38), vec3(0.06, 0.42, 0.2), 0.035, 4.0, s0);
+    // Below a nearer ridge's ground line the ridges behind it are hidden: they are lifted far out of
+    // the way so their trees, canopy rows and fog take their cheap early exits (no extra branching,
+    // which the D3D compiler handles badly in this loop). hid: behind the near ridge, hid2: behind
+    // the third.
+    float s3;
+    float hid = step(sc_world(uv, 0.62).y, for_ridgeGround(uv, 3.0, cabX, gc, s3) - 2.0 * px);
+    float hid2 = max(hid, step(sc_world(uv, 0.42).y, for_ridgeGround(uv, 2.0, cabX, gc, s3) - 2.0 * px));
     vec2 p4 = p0;
     float g4 = 0.0;
     float wglow = 0.0;
+    float land = 0.0;
     for (int i = 0; i < 4; i++) {
       float fi = float(i);
-      vec4 G = for_pick(vec4(0.35, 0.06, 0.04, 0.12), vec4(0.3, 0.04, 0.045, 0.25), vec4(0.2, 0.05, 0.04, 0.42), vec4(0.105, 0.09, 0.035, 0.62), fi);
-      vec4 A = for_pick(vec4(0.06, 0.62, 0.35, 0.04), vec4(0.15, -0.72, 0.36, 0.03), vec4(0.2, 1.05, 0.6, 0.035), vec4(0.17, -1.0, 0.38, 0.06), fi);
-      vec4 B = for_pick(vec4(-0.8, 0.3, 0.0, 0.0), vec4(0.4, 0.25, 0.3, 0.75), vec4(-0.12, 0.16, 0.235, 0.75), vec4(0.42, 0.2, 0.13, 0.7), fi);
-      vec4 C = for_pick(vec4(0.0), vec4(0.04, 0.010, 0.65, 0.35), vec4(0.06, 0.013, 0.88, 0.4), vec4(0.05, 0.017, 0.72, 0.35), fi);
-      vec4 D = for_pick(vec4(0.0, 0.04, 0.3, 0.0), vec4(1.4, 0.03, 0.4, 1.0), vec4(2.2, 0.02, 0.36, 1.0), vec4(1.4, 0.0, 0.6, 1.0), fi);
+      vec2 B = for_pick(vec4(0.0), vec4(0.3, 0.75, 0.0, 0.0), vec4(0.235, 0.75, 0.0, 0.0), vec4(0.13, 0.7, 0.0, 0.0), fi).xy;
+      vec4 C = for_pick(vec4(0.0), vec4(0.04, 0.010, 0.6, 0.35), vec4(0.06, 0.013, 0.74, 0.4), vec4(0.05, 0.017, 0.62, 0.35), fi);
+      vec4 D = for_pick(vec4(0.0, 0.04, 0.3, 0.0), vec4(0.8, 0.03, 0.4, 1.0), vec4(1.1, 0.02, 0.36, 1.0), vec4(0.8, 0.0, 0.6, 1.0), fi);
       vec4 ST = for_pick(vec4(150.0, 0.018, 0.3, 5.0), vec4(100.0, 0.028, 0.27, 6.0), vec4(66.0, 0.04, 0.25, 7.0), vec4(42.0, 0.065, 0.24, 8.0), fi);
-      vec4 TN = for_pick(vec4(0.66, 0.76, 1.0, 1.0), vec4(0.48, 0.58, 0.6, 1.0), vec4(0.31, 0.41, 0.0, 0.0), vec4(0.17, 0.27, 0.0, 0.0), fi);
+      vec4 TN = for_pick(vec4(0.76, 0.86, 1.0, 1.0), vec4(0.58, 0.68, 0.6, 1.0), vec4(0.38, 0.48, 0.0, 0.0), vec4(0.18, 0.28, 0.0, 0.0), fi);
       float nearR = step(2.5, fi);
-      vec2 p = sc_world(uv, G.w);
       float sl;
-      float g = for_ground(p.x, G.x, G.y, A.xyz, vec3(A.w, B.xy), G.z, fi + 1.0, sl);
-      // The near ridge levels out into the cabin's clearing.
-      float kd = (p.x - cabX) / 0.05;
-      g = mix(g, gc, exp(-kd * kd) * nearR);
+      float g = for_ridgeGround(uv, fi, cabX, gc, sl);
+      vec2 p = sc_world(uv, for_pick(vec4(0.12), vec4(0.25), vec4(0.42), vec4(0.62), fi).x) + vec2(0.0, 10.0 * (fi < 1.5 ? hid2 : hid * (1.0 - nearR)));
       float wg = exp(-length((p - vec2(cabX - 0.0085, gc + 0.0105)) * vec2(0.7, 1.0)) / 0.05) * lamps * nearR;
       if (fi > 0.5) {
-        fd = for_fog(p, mix(g - 0.01, B.z, B.w), C.x, fi, C.y, lit);
-        col = mix(col, fogCol * (0.8 + C.w * lit + ray * D.x) + sg + warm * wg * 0.12, min(fd * C.z * fa, 1.0));
+        fd = for_fog(p, mix(g - 0.01, B.x, B.y), C.x, fi, C.y, lit);
+        col = mix(col, fogCol * (0.8 + C.w * lit + ray * D.x) + sg + warm * wg * 0.12, min(fd * C.z * fb, 0.9));
       }
       // Fire lookout on the far crest, standing behind the ridge's front trees (a warm window at night).
       if (fi > 0.5 && fi < 1.5) {
@@ -687,6 +725,7 @@ vec3 scene_forest(vec2 uv, vec3 sky) {
       }
       col = for_ridge(col, p, g, sl, ST, fi + 1.0, mix(noClear, vec2(cabX, 0.034), nearR), TN, moonTint * ml * D.y,
                       rimCol * D.z + warm * wg * 0.25, D.w, cv);
+      land = max(land, cv);
       p4 = p;
       g4 = g;
       wglow = wg;
@@ -717,8 +756,12 @@ vec3 scene_forest(vec2 uv, vec3 sky) {
       float sm = for_smoke(p4, vec2(cabX + 0.011, gc + 0.047));
       col = mix(col, fogCol * 1.15 + moonTint * 0.03 * nv, clamp(sm, 0.0, 1.0) * 0.55);
     }
+    // A low sun hidden behind the hills floods the air over the ridges around it with light.
+    float sd = length((pm - sunW) * vec2(0.75, 1.3));
+    // Its shafts slant down through the morning mist over the valleys.
+    col += Ks * (exp(-sd * 5.0) * 0.4 + exp(-sd * 1.8) * 0.14 + ray * 0.09 * fb) * gw * hs * land;
     fd = for_fog(p5, mix(g5, 0.05, 0.6), 0.06, 4.0, 0.022, lit);
-    col = mix(col, fogCol * (0.8 + 0.3 * lit + ray * 1.2) + sg, min(fd * 0.55 * fa, 1.0));
+    col = mix(col, fogCol * (0.8 + 0.3 * lit + ray * 1.2) + sg, min(fd * 0.55 * fb, 0.9));
 
     // Foreground bank with ferns and grass (fern tops catch the light by day).
     if (p5.y < g5 + 0.1) {
@@ -746,7 +789,7 @@ vec3 scene_forest(vec2 uv, vec3 sky) {
       if (pc > 0.0) {
         float back = clamp(sc_luma(col) * 7.0, 0.2, 1.0);
         float nsh = mix(mix(1.0, mix(0.6, 1.0, for_kf), hw), mix(0.3, mix(0.4, 0.8, for_kf), hw), fr);
-        col = mix(col, for_lit(0.1 - 0.1 * fr, 0.0, nsh * (1.0 + ta * (ptx - 0.35)), (0.1 - 0.05 * fr + 1.1 * ptx) * mix(0.2, 1.0, for_kf)), pc);
+        col = mix(col, for_lit(0.1 - 0.1 * fr, 0.0, nsh * (1.0 + ta * (ptx - 0.35)), (0.1 - 0.05 * fr + 1.1 * ptx) * mix(0.2, 1.0, for_kf) * (1.0 - 0.75 * for_gq)), pc);
         col += rimCol * pr * (0.8 + 0.3 * fr) * back;
       }
     }

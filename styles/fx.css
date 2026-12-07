@@ -11,15 +11,44 @@
   pointer-events: none;
 }
 
+/* Vignette over the scenery (under the weather), following html[data-tod]. Two layers crossfade:
+   ::before frames night with deep, cool edges and a faint accent glow from the top; ::after is
+   the day version, which only deepens the far corners toward blue (never grey) so bright scenes
+   stay airy. Dawn and dusk mix the two. */
 .vignette {
   position: fixed;
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background:
-    radial-gradient(120% 90% at 50% -10%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 55%),
-    radial-gradient(ellipse at 50% 50%, transparent 45%, rgba(3, 2, 8, 0.55) 100%);
 }
+
+.vignette::before,
+.vignette::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transition: opacity 4s ease;
+}
+
+.vignette::before {
+  background:
+    radial-gradient(120% 90% at 50% -10%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 55%),
+    radial-gradient(ellipse at 50% 46%, transparent 48%, rgba(4, 3, 14, 0.2) 72%, rgba(3, 2, 10, 0.5) 100%);
+}
+
+.vignette::after {
+  opacity: 0;
+  background:
+    radial-gradient(120% 80% at 50% -12%, color-mix(in srgb, var(--accent) 4%, transparent), transparent 50%),
+    radial-gradient(ellipse at 50% 44%, transparent 58%, rgba(16, 30, 64, 0.1) 80%, rgba(10, 22, 52, 0.26) 100%);
+}
+
+html[data-tod="day"] .vignette::before { opacity: 0; }
+html[data-tod="day"] .vignette::after { opacity: 1; }
+html[data-tod="dawn"] .vignette::before,
+html[data-tod="dusk"] .vignette::before { opacity: 0.6; }
+html[data-tod="dawn"] .vignette::after,
+html[data-tod="dusk"] .vignette::after { opacity: 0.55; }
 
 #fx-canvas {
   position: fixed;
@@ -33,19 +62,28 @@
 /* html[data-particles="off"]: ambient motes are skipped inside particles.js, while the
    canvas stays mounted so completion bursts still play. */
 
+/* Film grain: grey noise centred on 50% under an overlay blend, so it adds texture without
+   lifting blacks or washing out bright skies (overlay leaves pure black and white alone). The
+   layer is only slightly larger than the viewport: just enough room for its small jumps. */
 .grain {
   position: fixed;
-  inset: -50%;
-  width: 200%;
-  height: 200%;
+  inset: -8%;
+  width: 116%;
+  height: 116%;
   z-index: 90;
   pointer-events: none;
-  opacity: 0.06;
+  opacity: 0.075;
   mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n' x='0' y='0' width='100%25' height='100%25'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1.2 -.1'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n' x='0' y='0' width='100%25' height='100%25'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='1.6 0 0 0 -.3  1.6 0 0 0 -.3  1.6 0 0 0 -.3  0 0 0 0 1'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
   background-size: 220px 220px;
   animation: fx-grain 0.9s steps(6) infinite;
   will-change: transform;
+  transition: opacity 4s ease;
+}
+
+/* Grain reads stronger on bright mid-tones, so day gets less of it. */
+html[data-tod="day"] .grain {
+  opacity: 0.05;
 }
 
 html[data-grain="off"] .grain {
@@ -61,6 +99,7 @@ html[data-grain="off"] .grain {
   83%  { transform: translate(-1%, 4%); }
   100% { transform: translate(0, 0); }
 }
+/* (Percentages are of the 116% layer, so the largest jump, 4%, stays inside its 8% margin.) */
 
 /* CSS fallback when WebGL is off or unavailable. */
 html[data-bg="off"] #bg-canvas {

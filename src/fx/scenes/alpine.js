@@ -1,15 +1,19 @@
 // Scene: Alpine lake (theme: aurora). Northern lights over a snowy alpine lake, lit for the time of day.
-// Layers far -> near: sculpted snow peaks, forested range (avalanche chutes, a slender waterfall), shore
-// pines + log cabin with a jetty and a canoe, mirror lake (a pair of loons with their wake, rising-fish
-// rings), framing granite + spruces at the corners (grass tufts in the snow), hawks in the daytime sky.
+// Layers far -> near: a snow massif in two ranks (a taller range deep in haze behind a crisp front
+// range), forested range (avalanche chutes, a slender waterfall) with valley fog, shore pines + log
+// cabin with a jetty and a canoe, the lake (a pair of loons with their wake, rising-fish rings, wind
+// lanes, mist), framing granite + spruces at the corners (grass tufts in the snow), hawks by day.
 // The foreground frame is drawn from ONE call site in scene_alpine (it is the largest function).
 // Time of day: alp_setLight() derives the shared lighting ONCE per pixel (sun colour, sky fill, which
-// side the light comes from, the sun's shadow line that lets alpenglow climb the peaks at sunset, dawn
-// mist). Every layer keeps its night palette look and blends toward sunlit natural materials by alp_dm.
+// side the light comes from, the sun's shadow line: lit summits over a shadowed valley at golden hour,
+// a pink cap on the highest peaks just before sunrise / after sunset, dawn mist). Every layer keeps its
+// night palette look and blends toward sunlit natural materials by alp_dm. At night the snow and the
+// water take their light from the real sky texture, so they follow the aurora's colour and movement.
+// The lake mirrors the land exactly, but the sky it reflects is sampled higher above the horizon the
+// nearer the water (and smeared by the ripples), so the aurora's light reaches the near water.
 // Compile-time budget (D3D inlines every call and unrolls every loop): the land is evaluated at ONE
-// call site (lake pixels pass the mirrored coordinate), and the massif's height and slope come from
-// one analytic pass instead of finite differences; the leaning ridge axis reuses the dominant peak
-// found in that pass instead of a second envelope evaluation.
+// call site (lake pixels pass the mirrored coordinate), and the massif's silhouettes, slopes and the
+// peak owning each pixel's face all come from one analytic pass over the peaks (no second envelope).
 // GLSL rules: GLSL ES 1.00, every helper in this file is prefixed "alp_", entry point scene_alpine(uv, sky).
 export default {
   key: 'alpine',
@@ -36,7 +40,7 @@ void alp_setLight() {
   // The light swings from left to right over the hour or so around solar noon.
   alp_lx = mix(-1.0, clamp((u_sun.x - 0.5) * 12.0, -1.0, 1.0), smoothstep(0.0, 0.15, u_day + g * 0.4));
   // Sun near / below the horizon: the lower land falls into shadow first, the summits glow last.
-  alp_shY = alp_L - 0.05 + (0.1 - e) * 1.2;
+  alp_shY = alp_L + 0.12 - (e - 0.1) * 0.7;
   alp_fill = 0.2 * smoothstep(0.35, 0.95, e);
   alp_mist = u_dawn * smoothstep(-0.4, -0.1, e) * (1.0 - smoothstep(0.1, 0.45, e));
   alp_on = sc_lights();
@@ -50,6 +54,13 @@ void alp_setLight() {
 }
 
 float alp_sunV(float y) { return smoothstep(alp_shY - 0.012, alp_shY + 0.012, y); }
+
+// Mist and valley fog: the horizon haze, brightened; around sunrise / sunset it glows warm on the
+// sun's side of the valley.
+vec3 alp_mistC(vec3 hz, float x) {
+  float side = exp(-abs(x - (u_sun.x - 0.5) * sc_aspect()) * 1.2) * smoothstep(-0.12, 0.05, u_sunElev);
+  return hz * 1.15 + alp_K * (0.14 * clamp(u_golden, 0.0, 1.0) * side);
+}
 
 // Sunlit material: albedo * (sky fill * occlusion + sun * lambert above the shadow line at height y).
 vec3 alp_lit(vec3 alb, float amb, float lam, float y) {
@@ -83,56 +94,77 @@ vec2 alp_l1d(float x) {
   return vec2(mix(a, b, x - i), b - a);
 }
 
-// Adds one cusp-shaped peak (concave flanks, separate left/right widths) to the envelope
-// e = (height, slope, peak dominance) with a polynomial smooth max, whose slope is exactly
-// mix(slopes); k tracks the dominant peak (centre, height, left width, right width) the same way.
-vec3 alp_pk(vec3 e, inout vec4 k, float x, float c, float hgt, float wl, float wr) {
+// One cusp-shaped peak (concave flanks, separate left/right widths) of a massif rank: merged into the
+// rank's silhouette e = (height, slope) with a polynomial smooth max (slope = the same mix of slopes),
+// and competing to own the pixel's face. The owner is the peak whose cross-section at the pixel's
+// height reaches furthest toward the viewer (R^2 - dx^2, R = its half-width at that height, from
+// lhs = log of the pixel's height), so a big mountain's flanks wrap around its smaller neighbours and
+// the valleys between peaks run down as curves rather than straight vertical lines.
+void alp_pk(inout vec2 e, inout vec4 k, inout float ks, float x, float lhs, float c, float hgt, float wl, float wr) {
   float dx = x - c;
   float s = sqrt(dx * dx + 0.00004);
   float w = dx < 0.0 ? wl : wr;
   float h = hgt * exp(-s / w);
   float m = clamp(0.5 + 25.0 * (h - e.x), 0.0, 1.0);
-  k = mix(k, vec4(c, hgt, wl, wr), m);
-  return vec3(mix(e.x, h, m) + 0.02 * m * (1.0 - m), mix(e.y, -h * dx / (s * w), m), mix(e.z, 1.0, m));
+  e = vec2(mix(e.x, h, m) + 0.02 * m * (1.0 - m), mix(e.y, -h * dx / (s * w), m));
+  float R = max(w * (log(hgt) - lhs), 0.0);
+  float sc = R * R - dx * dx;
+  if (sc > ks) { ks = sc; k = vec4(c, hgt, wl, wr); }
 }
 
-// Designed far massif (height above the lake, slope): low saddle behind the timer, big asymmetric
-// summits toward the sides, more peaks out to ultrawide edges (mirrored beyond |x| = 1.45).
-// Also returns the dominant peak k and how much the peaks dominate the base (dom).
-vec2 alp_env(float x, out vec4 k, out float dom) {
+// The designed far massif in two ranks (heights above the lake). Front rank: low saddle behind the
+// timer, big asymmetric summits toward the sides, more peaks out to ultrawide edges (mirrored beyond
+// |x| = 1.45). Back rank (its own parallax x, xb): taller, broader peaks standing in the front rank's
+// gaps. Returns the front silhouette (height, slope); eb = back silhouette height; kf / kb = the peak
+// whose face the pixel is on in each rank (centre, height, left width, right width).
+vec2 alp_env(float x, float xb, float hs, float hsb, out vec4 kf, out float eb, out vec4 kb) {
   float x0 = x;
-  float ax = abs(x);
+  float xb0 = xb;
   float fold = 1.0;
-  if (ax > 1.45) { x = sign(x) * (2.9 - ax); ax = abs(x); fold = -1.0; }
-  float s = clamp((ax - 0.12) / 0.83, 0.0, 1.0);
-  vec3 e = vec3(0.045 + 0.05 * s * s * (3.0 - 2.0 * s), 0.36 * s * (1.0 - s) * sign(x), 0.0);
-  k = vec4(x, 0.0, 1.0, 1.0);
-  e = alp_pk(e, k, x, -1.30, 0.205, 0.11, 0.10);
-  e = alp_pk(e, k, x, -1.15, 0.150, 0.07, 0.09);
-  e = alp_pk(e, k, x, -1.00, 0.190, 0.12, 0.16);
-  e = alp_pk(e, k, x, -0.86, 0.140, 0.08, 0.07);
-  e = alp_pk(e, k, x, -0.72, 0.170, 0.09, 0.07);
-  e = alp_pk(e, k, x, -0.60, 0.235, 0.10, 0.19);
-  e = alp_pk(e, k, x, -0.47, 0.150, 0.06, 0.09);
-  e = alp_pk(e, k, x, -0.33, 0.120, 0.07, 0.10);
-  e = alp_pk(e, k, x, -0.17, 0.105, 0.10, 0.07);
-  e = alp_pk(e, k, x, -0.06, 0.070, 0.05, 0.06);
-  e = alp_pk(e, k, x,  0.11, 0.125, 0.06, 0.10);
-  e = alp_pk(e, k, x,  0.24, 0.085, 0.07, 0.08);
-  e = alp_pk(e, k, x,  0.37, 0.160, 0.12, 0.07);
-  e = alp_pk(e, k, x,  0.47, 0.120, 0.05, 0.08);
-  e = alp_pk(e, k, x,  0.63, 0.228, 0.17, 0.10);
-  e = alp_pk(e, k, x,  0.75, 0.170, 0.06, 0.09);
-  e = alp_pk(e, k, x,  0.86, 0.150, 0.08, 0.08);
-  e = alp_pk(e, k, x,  0.99, 0.200, 0.13, 0.13);
-  e = alp_pk(e, k, x,  1.16, 0.160, 0.08, 0.10);
-  e = alp_pk(e, k, x,  1.31, 0.195, 0.10, 0.12);
-  dom = e.z;
-  if (fold < 0.0) k = vec4(sign(x0) * 2.9 - k.x, k.y, k.w, k.z);
+  if (abs(x) > 1.45) { x = sign(x) * 2.9 - x; fold = -1.0; }
+  if (abs(xb) > 1.45) xb = sign(xb) * 2.9 - xb;
+  float lf = log(max(hs, 0.003));
+  float lb = log(max(hsb, 0.003));
+  float s = clamp((abs(x) - 0.12) / 0.83, 0.0, 1.0);
+  vec2 e = vec2(0.045 + 0.05 * s * s * (3.0 - 2.0 * s), 0.36 * s * (1.0 - s) * sign(x));
+  vec2 b = vec2(0.03, 0.0);
+  float ks = -100.0;
+  float kbs = -100.0;
+  kf = vec4(x, 0.0, 1.0, 1.0);
+  kb = kf;
+  alp_pk(e, kf, ks, x, lf, -1.30, 0.205, 0.11, 0.10);
+  alp_pk(e, kf, ks, x, lf, -1.13, 0.150, 0.07, 0.09);
+  alp_pk(e, kf, ks, x, lf, -0.98, 0.200, 0.12, 0.15);
+  alp_pk(e, kf, ks, x, lf, -0.80, 0.160, 0.08, 0.07);
+  alp_pk(e, kf, ks, x, lf, -0.60, 0.270, 0.11, 0.19);
+  alp_pk(e, kf, ks, x, lf, -0.46, 0.150, 0.06, 0.08);
+  alp_pk(e, kf, ks, x, lf, -0.32, 0.120, 0.07, 0.10);
+  alp_pk(e, kf, ks, x, lf, -0.16, 0.100, 0.09, 0.07);
+  alp_pk(e, kf, ks, x, lf, -0.04, 0.068, 0.05, 0.06);
+  alp_pk(e, kf, ks, x, lf,  0.12, 0.112, 0.06, 0.10);
+  alp_pk(e, kf, ks, x, lf,  0.26, 0.088, 0.07, 0.08);
+  alp_pk(e, kf, ks, x, lf,  0.39, 0.160, 0.11, 0.07);
+  alp_pk(e, kf, ks, x, lf,  0.63, 0.262, 0.17, 0.10);
+  alp_pk(e, kf, ks, x, lf,  0.78, 0.170, 0.06, 0.09);
+  alp_pk(e, kf, ks, x, lf,  0.98, 0.210, 0.13, 0.13);
+  alp_pk(e, kf, ks, x, lf,  1.17, 0.160, 0.08, 0.10);
+  alp_pk(e, kf, ks, x, lf,  1.32, 0.195, 0.10, 0.12);
+  alp_pk(b, kb, kbs, xb, lb, -1.06, 0.250, 0.15, 0.12);
+  alp_pk(b, kb, kbs, xb, lb, -0.74, 0.225, 0.10, 0.12);
+  alp_pk(b, kb, kbs, xb, lb, -0.40, 0.195, 0.10, 0.11);
+  alp_pk(b, kb, kbs, xb, lb, -0.09, 0.135, 0.12, 0.10);
+  alp_pk(b, kb, kbs, xb, lb,  0.21, 0.150, 0.10, 0.12);
+  alp_pk(b, kb, kbs, xb, lb,  0.51, 0.220, 0.12, 0.10);
+  alp_pk(b, kb, kbs, xb, lb,  0.88, 0.235, 0.12, 0.14);
+  alp_pk(b, kb, kbs, xb, lb,  1.25, 0.240, 0.12, 0.12);
+  if (fold < 0.0) kf = vec4(sign(x0) * 2.9 - kf.x, kf.y, kf.w, kf.z);
+  if (abs(xb0) > 1.45) kb = vec4(sign(xb0) * 2.9 - kb.x, kb.y, kb.w, kb.z);
+  eb = b.x;
   return vec2(e.x, e.y * fold);
 }
 
-// Crest detail on top of the envelope: ridged buttresses plus angular crags (value, slope).
+// Crest detail on top of the envelope: ridged buttresses plus angular crags. Returns (value, slope of
+// the broad buttresses only): the finest crags would flip the crest light every few pixels.
 vec2 alp_crag(float x) {
   vec2 r = vec2(0.0);
   float xx = x * 4.6 + 2.0;
@@ -142,113 +174,115 @@ vec2 alp_crag(float x) {
     vec2 n = alp_n1d(xx);
     float s = n.x * 2.0 - 1.0;
     float rr = 1.0 - abs(s);
-    r += amp * vec2(rr * rr - 0.3, -4.0 * rr * sign(s) * n.y * fq);
+    r += amp * vec2(rr * rr - 0.3, -4.0 * rr * sign(s) * n.y * fq * step(float(i), 1.5));
     xx = xx * 2.13 + 31.7;
     fq *= 2.13;
     amp *= 0.42;
   }
-  vec2 l = alp_l1d(x * 61.0 + 3.0);
-  r += vec2(l.x - 0.5, l.y * 61.0) * 0.010;
-  l = alp_l1d(x * 157.0);
-  r += vec2(l.x - 0.5, l.y * 157.0) * 0.0034;
+  r.x += (alp_l1d(x * 61.0 + 3.0).x - 0.5) * 0.010 + (alp_l1d(x * 157.0).x - 0.5) * 0.0034;
   return r;
 }
 
-// Layer 1: the far snow massif - lit and shadowed faces around each ridge axis, spurs and couloirs,
-// rock ribs and strata bands, wind flutes, snow-crust glints and a thin rim on the crest.
-vec3 alp_far(vec2 uv, vec3 col, vec3 aL, vec3 hz, float br, float full) {
+// Layer 1: the far massif. Every pixel is shaded as part of one peak's face (see alp_pk): a lit and a
+// shaded side split by the peak's leaning ridge line, spurs radiating from the summit (each with a lit
+// and a shaded flank), the light following the crest's own slope just under it, aerial haze thickening
+// toward the valley, and a thin rim of light on the crest. The back rank is the same idea, simpler and
+// deep in haze.
+// sL: the sky's light over this spot (the real sky, so the aurora's colour and movement light the snow).
+vec3 alp_far(vec2 uv, vec3 col, vec3 sL, vec3 hz, float br) {
   vec2 p = sc_world(uv, 0.12);
-  if (p.y > alp_L + 0.30) return col;
+  // Conservative bound: the summits behind the timer stay below 0.21, the tallest reach 0.33.
+  if (p.y > alp_L + 0.21 + 0.12 * smoothstep(0.26, 0.4, abs(p.x))) return col;
+  vec2 pb = sc_world(uv, 0.05);
   float x = p.x;
+  float Hs = p.y - alp_L;
+  float Hb = pb.y - alp_L;
   vec4 K;
-  float dom;
-  vec2 E = alp_env(x, K, dom);
+  vec4 KB;
+  float EB;
+  vec2 E = alp_env(x, pb.x, Hs, Hb, K, EB, KB);
   vec2 C = alp_crag(x);
   float amp = 0.3 + 2.6 * E.x;
   float hC = alp_L + E.x + C.x * amp;
+  float hB = alp_L + EB + (sc_n1(pb.x * 13.0 + 5.0) - 0.5) * 0.016 + (sc_n1(pb.x * 41.0) - 0.5) * 0.005;
   float cov = sc_below(p.y, hC);
-  if (cov <= 0.0) return col;
-  float slope = E.y + C.y * amp + C.x * 2.6 * E.y;
+  float covB = sc_below(pb.y, hB);
+  if (cov + covB <= 0.0) return col;
   float pix = 1.0 / u_res.y;
-  float D = max(hC - p.y, 0.0);
-  float Hs = p.y - alp_L;
-
-  // Main faces: which way the massif falls around its leaning, wandering ridge axis; the faces
-  // turned toward the key light (aurora glow on the left at night, the sun by day) are lit.
-  float lean = (sc_n1(x * 2.2 + 4.0) - 0.5) * 1.8;
-  float wob = lean * D + (sc_n1(Hs * 14.0 + x * 2.0) - 0.5) * 0.035 * clamp(D * 5.0, 0.0, 1.0);
-  // Slope at the leaning ridge axis, from the dominant peak alone (no second envelope pass).
-  float dxw = x + wob - K.x;
-  float sww = dxw < 0.0 ? K.z : K.w;
-  float sW = mix(E.y, -K.y * exp(-abs(dxw) / sww) * sign(dxw) / sww, dom);
   float lxa = abs(alp_lx);
-  float mainF = mix(1.0 - 0.75 * smoothstep(0.15, 1.1, abs(sW)), smoothstep(-0.12, 0.12, -alp_lx * sW), lxa);
-  float dir = clamp(sW * 25.0, -1.0, 1.0);
+  // The sun's shadow line, a little ragged so it reads as terrain rather than a ruler line.
+  float yS = p.y + (sc_n1(x * 5.0 + 3.0) - 0.5) * 0.03 + (sc_n1(x * 31.0) - 0.5) * 0.012;
+  // Night: snow lit by the sky overhead, cool palette shadows.
+  vec3 shdN = mix(u_c1, u_c2, 0.5) * 0.42 + sL * 0.10;
+  vec3 litN = (vec3(0.50, 0.55, 0.70) * 0.20 + sL * 0.9) * br;
 
-  // Bold planar facets (Firewatch-like): straight-ish wedges radiating from the crest, each spur
-  // split into a lit and a shaded plane with its own brightness, crisp anti-aliased edges.
-  float u = x + dir * (D * 0.75 + D * D * 1.2) + (sc_n1(Hs * 40.0 + x * 9.0) - 0.5) * 0.006;
-  float ph = u * 7.0 + sc_n1(u * 2.7 + 5.0) * 2.5;
-  float cell = floor(ph);
-  float fr = ph - cell;
-  float split = 0.30 + 0.40 * hash11(cell * 7.31 + 2.0);
-  float hb = hash11(cell * 3.17 + 9.0);
-  float fa = 12.0 * pix;
-  float spur = smoothstep(0.0, fa, fr) * (1.0 - smoothstep(split - fa, split + fa, fr));
-  float deep = smoothstep(0.003, 0.02, D);
-  float light = mainF * mix(0.4 + 0.2 * hb, 1.0 - 0.1 * hb, spur) + (1.0 - mainF) * mix(0.03, 0.16 + 0.14 * hb, spur);
-  light *= 0.68 + 0.32 * exp(-D / 0.06);
-  // Crest facets right under the ridge line follow the crest's own slope.
-  float cr = mix(1.0 - 0.6 * smoothstep(0.2, 1.2, abs(slope)), smoothstep(-0.5, 0.5, -alp_lx * slope), lxa);
-  light = mix(0.08 + 0.85 * cr, light, deep);
-  // Wind-carved flutes on the steep upper snow.
-  float flute = abs(fract(u * 64.0 + sc_n1(u * 11.0) * 2.0) - 0.5) * 2.0;
-  light *= 1.0 - 0.07 * flute * deep * (1.0 - smoothstep(0.03, 0.09, D)) * smoothstep(0.4, 1.2, abs(sW));
-
-  // Exposed rock: buttresses on the steep flank just past each spur crest and scattered outcrops
-  // low on the faces, both stretched along the fall line; rocky ground near the valley floor.
-  float rn = vnoise(vec2(u * 30.0, Hs * 8.0));
-  float ribW = 0.06 + 0.22 * clamp(D * 5.0, 0.0, 1.0);
-  float rib = smoothstep(split + fa, split + 3.0 * fa, fr) * (1.0 - smoothstep(split + ribW * 0.5, split + ribW, fr));
-  float rock = rib * smoothstep(0.42, 0.62, rn) * smoothstep(0.015, 0.05, D);
-  rock = max(rock, smoothstep(0.58, 0.78, rn) * smoothstep(0.05, 0.11, D) * (0.4 + 0.6 * (1.0 - spur)));
-  rock = max(rock, 1.0 - smoothstep(0.02, 0.05, Hs + (rn - 0.5) * 0.03));
-
-  // Night: palette snow lit by the aurora.
-  float glow = 0.72 + 0.8 * sc_n1(x * 1.4 + u_time * 0.035) * sc_n1(x * 0.6 - u_time * 0.02 + 3.0);
-  vec3 litS = (vec3(0.62, 0.67, 0.80) * 0.28 + aL * 0.28 * glow) * br;
-  vec3 shdS = mix(u_c1, u_c2, 0.5) * 0.55 + aL * 0.03 * br;
-  vec3 c = mix(shdS, litS, light);
-  vec3 rockC = u_c0 * 0.28 + mix(u_c1, u_c2, 0.5) * 0.06;
-  vec3 rk = rockC * mix(1.0, 1.9, light) + aL * 0.025 * br * light;
-  // Day: white snow with sky-blue shadows; warm-grey rock banded with strata.
-  // Day: white snow whose faces turned from the sun are lit by the blue sky alone; warm-grey rock
-  // banded with strata.
-  // Cloud shadows drifting slowly across the sunlit faces.
-  float cs = 1.0 - 0.6 * u_day * smoothstep(0.56, 0.74, vnoise(vec2(x * 2.2 - u_time * 0.012, p.y * 7.0 - x * 1.5)));
-  float lamD = smoothstep(0.1, 0.75, light) * cs;
-  c = mix(c, alp_lit(vec3(0.90, 0.93, 0.98), 0.72 + 0.3 * light, lamD, p.y), alp_dm);
-  float strata = 0.8 + 0.2 * sin(Hs * 260.0 + rn * 6.0 + u * 14.0);
-  rk = mix(rk, alp_lit(vec3(0.25, 0.225, 0.21) * strata, 0.75, lamD, p.y), alp_dm);
-  c = mix(c, rk, rock * (0.85 + 0.15 * rn));
-
-  float sv = alp_sunV(p.y);
-  // Sparse snow-crust glints on lit snow.
-  if (full > 0.5) {
-    vec2 sg = vec2(x, p.y) * 240.0;
-    vec2 sid = floor(sg);
-    float hs = hash21(sid + 3.7);
-    vec2 so = fract(sg) - 0.5 - (hash22(sid) - 0.5) * 0.5;
-    float gl = smoothstep(0.28, 0.0, length(so)) * step(0.975, hs) * light * (1.0 - rock) * deep;
-    gl *= 0.5 + 0.5 * sin(u_time * (0.7 + 1.8 * hs) + hs * 60.0);
-    c += mix((aL * 0.5 + vec3(0.45)) * 0.45 * br, alp_K * (0.8 * sv), alp_dm) * gl;
+  // Back rank: two faces either side of each ridge line, melting into the haze.
+  if (covB > 0.0 && cov < 1.0) {
+    float a = pb.x - KB.x - (hash11(KB.x * 7.7 + 2.0) - 0.5) * (KB.y - Hb);
+    float lit = mix(0.7, 0.5 + 0.5 * clamp(a / (1.5 * pix), -1.0, 1.0) * alp_lx, lxa);
+    vec3 c = mix(mix(shdN, litN, lit * 0.8), alp_lit(vec3(0.90, 0.93, 0.98), 0.75 + 0.25 * lit, lit, yS + 0.02), alp_dm);
+    c = mix(c, hz, 0.45 + 0.4 * exp(-Hb / 0.07));
+    col = mix(col, c, covB);
   }
+  if (cov <= 0.0) return col;
 
-  // Crest rim: aurora light at night; by day sunlit, glowing where the sun sits behind the ridge.
+  // Front rank. Main faces either side of the owning peak's leaning, wandering ridge line.
+  float D = max(hC - p.y, 0.0);
+  float Dp = max(K.y - Hs, 0.0);
+  float hk = hash11(K.x * 7.7 + 2.0);
+  // Each mountain catches the low sun down to its own height (the shadows of different ridges).
+  yS += (hk - 0.5) * 0.06;
+  float a = x - K.x - (hk - 0.5) * Dp - (sc_n1(Dp * 16.0 + hk * 50.0) - 0.5) * 0.04 * smoothstep(0.0, 0.08, Dp);
+  float n = clamp(a / (1.5 * pix), -1.0, 1.0);
+  // Spurs radiating from the summit: angular wedges (piecewise-linear wander), each split into a flank
+  // facing left and one facing right, anti-aliased with the wedge coordinate's exact x-derivative.
+  // On the lit face the flank turned to the light is wide (lit snow, narrow shaded gullies); on the
+  // shaded face it is narrow (a thin lit edge on each ridge). Some wedges are plain, and each spur dies
+  // out at its own depth.
+  float wd = Dp + 0.035;
+  float th = a / wd;
+  vec2 lq = alp_l1d(th * 1.3 + hk * 30.0);
+  float q = th * 2.4 + lq.x * 1.2 + Dp * 2.0 + hk * 9.0;
+  float cell = floor(q);
+  float fr = q - cell;
+  float hc = hash11(cell * 7.31 + hk * 13.0);
+  float wl = n * alp_lx > 0.0 ? 0.68 + 0.2 * hc : 0.12 + 0.2 * hc;
+  float sp = alp_lx < 0.0 ? wl : 1.0 - wl;
+  float fa = 1.5 * pix * (2.4 + 1.56 * lq.y) / wd;
+  float sn = (2.0 * smoothstep(sp - fa, sp + fa, fr) - 1.0) * smoothstep(0.0, fa, fr) * (1.0 - smoothstep(1.0 - fa, 1.0, fr));
+  float hl = fract(hc * 17.3);
+  sn *= step(0.25, hl) * (1.0 - smoothstep(0.06 + 0.22 * hl, 0.1 + 0.22 * hl, Dp));
+  float spur = smoothstep(0.004, 0.03, D);
+  float nn = mix(n, sn, 0.35 * spur);
+  // Right under the crest the light follows the crest's own slope (crags and notches).
+  float slope = E.y + C.y * amp + C.x * 2.6 * E.y;
+  float nc = clamp(-slope * 2.0, -1.0, 1.0);
+  nn = mix(nn, nc, 0.8 * (1.0 - smoothstep(0.0, 0.012, D)));
+  float lit = mix(0.8, 0.5 + 0.5 * nn * alp_lx, lxa);
+
+  // Rocky ground at the foot of the range.
+  float rn = sc_n1(x * 40.0);
+  float rock = 1.0 - smoothstep(0.015, 0.045, Hs + (rn - 0.5) * 0.03);
+
+  vec3 c = mix(shdN, litN, lit);
+  vec3 rk = u_c0 * 0.22 + mix(u_c1, u_c2, 0.5) * 0.08 + sL * 0.08 * lit;
+  // Day: white snow whose faces turned from the sun are lit by the sky alone, warm-grey rock banded
+  // with strata, cloud shadows drifting slowly across.
+  float cs = 1.0;
+  if (u_day > 0.0) cs -= 0.55 * u_day * smoothstep(0.56, 0.74, vnoise(vec2(x * 2.2 - u_time * 0.012, p.y * 7.0 - x * 1.5)));
+  float lamD = smoothstep(0.2, 0.85, lit) * cs;
+  c = mix(c, alp_lit(vec3(0.93, 0.95, 0.99), 0.52 + 0.48 * lit, lamD, yS), alp_dm);
+  float strata = 0.8 + 0.2 * sin(Hs * 260.0 + rn * 6.0 + th * 2.0);
+  rk = mix(rk, alp_lit(vec3(0.25, 0.225, 0.21) * strata, 0.75, lamD, yS), alp_dm);
+  c = mix(c, rk, rock * (0.8 + 0.2 * rn));
+
+  // Crest rim: sky light at night; by day sunlit, glowing where the sun sits behind the ridge.
+  float sv = alp_sunV(yS);
   float back = exp(-abs(x - (u_sun.x - 0.5) * sc_aspect()) * 2.5);
-  vec3 rimC = mix((aL * 0.8 + vec3(0.18)) * (0.25 + 0.5 * cr) * br, alp_K * (sv * (0.1 + 0.25 * cr + 0.9 * u_golden * back)), alp_dm);
+  float crl = 0.5 + 0.5 * nc * alp_lx;
+  vec3 rimC = mix((sL * 0.8 + vec3(0.1)) * (0.25 + 0.5 * crl) * br, alp_K * (sv * (0.1 + 0.25 * crl + 0.9 * u_golden * back)), alp_dm);
   c += rimC * exp(-D / (1.4 * pix));
-  c = mix(c, hz, 0.1 + 0.1 * alp_dm + 0.6 * exp(-Hs / 0.055));
+  c = mix(c, hz, 0.06 + 0.08 * alp_dm + 0.6 * exp(-Hs / 0.05));
   return mix(col, c, cov);
 }
 
@@ -316,7 +350,7 @@ vec3 alp_mid(vec2 uv, vec3 col, vec3 aL, vec3 hz, float br) {
   float snowA = max(clear, chute);
   // By day a dusting of snow shows between the trees, a little more in the clearings (kept soft and
   // low-contrast so they read as thinner forest, not blobs); the chutes are the only bright snow.
-  float glade = max(0.24 + 0.3 * clear, chute);
+  float glade = max(0.12 + 0.3 * clear, chute);
   // Night palette.
   vec3 base = u_c0 * 0.26 + mix(u_c1, u_c2, 0.5) * 0.07;
   vec3 snowG = mix(u_c1, u_c2, 0.5) * 0.42 + aL * 0.10 * br * lit;
@@ -382,7 +416,8 @@ vec3 alp_cabin(vec2 p, vec3 col, vec3 aL, vec3 hz, float br, float full) {
   }
   // Warm light spilling into the air and onto the snow bank.
   vec2 wv = vec2(dx - 0.008, y - 0.008);
-  col += warm * exp(-length(wv * vec2(0.8, 1.5)) / 0.013) * 0.08 * br * flick;
+  float wl0 = length(wv * vec2(0.8, 1.5));
+  col += warm * (exp(-wl0 / 0.012) * 0.10 + exp(-wl0 / 0.035) * 0.05 * smoothstep(0.1, 0.06, abs(dx))) * br * flick;
 
   float ax = abs(dx);
   // Walls of stacked logs; the side walls' round log ends stick out on alternate courses.
@@ -461,7 +496,7 @@ vec3 alp_shore(vec2 uv, vec3 col, vec3 aL, vec3 hz, float br, float full) {
       float bSh = 0.6 + 0.4 * smoothstep(bank - 0.003, bank, p.y);
       vec3 bankC = (vec3(0.6, 0.65, 0.78) * 0.10 + aL * 0.10) * br * bSh;
       bankC = mix(bankC, alp_lit(vec3(0.88, 0.91, 0.97), 0.8, 0.7 * bSh, p.y), alp_dm);
-      bankC += vec3(1.0, 0.6, 0.28) * 0.10 * br * alp_on * exp(-abs(x - alp_cabX - 0.008) / 0.02);
+      bankC += vec3(1.0, 0.6, 0.28) * 0.16 * br * alp_on * exp(-abs(x - alp_cabX - 0.008) / 0.025);
       c = mix(c, bankC, bk);
       c = mix(c, hz, 0.10 + 0.1 * alp_dm);
       col = mix(col, c, cov);
@@ -472,19 +507,21 @@ vec3 alp_shore(vec2 uv, vec3 col, vec3 aL, vec3 hz, float br, float full) {
 
 // All land above the shoreline over the given sky: called once, with the mirrored coordinate for
 // lake pixels (full = 0 there, which only skips the tiniest details).
-vec3 alp_land(vec2 uv, vec3 sky, vec3 aL, vec3 hz, float br, float full) {
-  if (uv.y > alp_L + 0.31) return sky;
+vec3 alp_land(vec2 uv, vec3 sky, vec3 aL, vec3 sL, vec3 hz, float br, float full) {
+  if (uv.y > alp_L + 0.34) return sky;
   float t = u_time;
-  vec3 col = alp_far(uv, sky, aL, hz, br, full);
+  vec3 col = alp_far(uv, sky, sL, hz, br);
+  if (uv.y > alp_L + 0.19) return col;
   float x = (uv.x - 0.5) * sc_aspect();
   // Valley fog drifting between the far peaks and the forested range (thicker around dawn).
   float drift = vnoise(vec2(x * 2.2 - t * 0.02, uv.y * 9.0 + t * 0.01)) * 0.65 + vnoise(vec2(x * 5.3 + t * 0.015, uv.y * 21.0)) * 0.35;
-  float vf = exp(-max(uv.y - alp_L - 0.03, 0.0) / (0.03 + 0.02 * alp_mist));
-  col = mix(col, hz * 1.2, vf * (0.25 + 0.35 * drift) * (0.7 + 0.35 * alp_mist));
+  vec3 mc = alp_mistC(hz, x);
+  float vf = exp(-max(uv.y - alp_L - 0.03, 0.0) / (0.03 + 0.02 * alp_mist)) * smoothstep(0.19, 0.13, uv.y - alp_L);
+  col = mix(col, mc * 1.05, vf * (0.25 + 0.35 * drift) * (0.7 + 0.35 * alp_mist));
   col = alp_mid(uv, col, aL, hz, br);
   // Low mist hugging the tree line.
   float lm = exp(-abs(uv.y - alp_L - 0.014) / 0.012);
-  col = mix(col, hz * 1.1, lm * (0.16 + 0.2 * drift) * (1.0 + 1.6 * alp_mist));
+  col = mix(col, mc, lm * (0.16 + 0.2 * drift) * (1.0 + 1.6 * alp_mist));
   return alp_shore(uv, col, aL, hz, br, full);
 }
 
@@ -634,7 +671,9 @@ vec3 alp_fg(vec2 uv, vec3 col, float br) {
   float sg = 1.0 - 2.0 * s;   // screen direction of +q.x
   vec3 aL = alp_aurLight(p.x);
   vec3 dark = u_c0 * 0.07 + vec3(0.004, 0.005, 0.008);
-  vec3 snowLit = (vec3(0.60, 0.65, 0.78) * 0.17 + aL * 0.16) * br;
+  // Night snow on the boughs and rocks catches the sky's own light (the aurora's colour overhead).
+  vec3 sL = texture2D(u_skyTex, vec2(uv.x, 0.7)).rgb;
+  vec3 snowLit = (vec3(0.60, 0.65, 0.78) * 0.12 + aL * 0.08 + sL * sL * 1.1) * br;
 
   // Spruces rooted well below the rock line (the inner one only where there is room).
   float c1 = 0.055 + 0.02 * s;
@@ -720,6 +759,12 @@ vec3 alp_low(vec2 uv, vec3 sky, float br) {
   // By day the haze is the real sky just above the horizon, so distant layers melt into it.
   vec3 hs = texture2D(u_skyTex, vec2(uv.x, alp_L + 0.035)).rgb;
   hz = mix(hz, 1.85 * hs * hs, clamp(u_day * 1.6 + u_golden, 0.0, 1.0));
+  // Sky light over this spot (night: the aurora's own colour and movement) for snow and water,
+  // gathered over a little width so the aurora's thin rays don't streak the snow.
+  vec3 sl0 = texture2D(u_skyTex, vec2(uv.x - 0.06, 0.67)).rgb;
+  vec3 sl1 = texture2D(u_skyTex, vec2(uv.x + 0.003, 0.70)).rgb;
+  vec3 sl2 = texture2D(u_skyTex, vec2(uv.x + 0.065, 0.69)).rgb;
+  vec3 sL = (sl0 * sl0 + sl1 * sl1 + sl2 * sl2) * 0.667;
   float pix = 1.0 / u_res.y;
 
   // Lake pixels sample the land at the mirrored coordinate, wobbled by ripples whose screen-space
@@ -731,45 +776,62 @@ vec3 alp_low(vec2 uv, vec3 sky, float br) {
   float X = xs * Z;
   float vis = smoothstep(9.0 * pix, 22.0 * pix, zd * zd);
   float vis2 = smoothstep(24.0 * pix, 50.0 * pix, zd * zd);
-  float w1 = vnoise(vec2(X * 0.25, Z * 0.35 - t * 0.05));
-  float ph = Z * 9.0 - t * 0.7 + w1 * 5.0;
-  float ph2 = Z * 23.0 - t * 1.3 + X * 0.9 + w1 * 3.0;
-  // By day, breeze patches (cat's paws) ruffle the water between glassy stretches.
-  float wamp = mix(1.0, 0.35 + 1.3 * smoothstep(0.35, 0.75, w1), alp_dm);
+  float w1 = 0.0;
+  float ph = 0.0;
+  float ph2 = 0.0;
+  float lane = 0.0;
   vec2 m = uv;
   vec3 base = sky;
   if (water) {
+    w1 = vnoise(vec2(X * 0.25, Z * 0.35 - t * 0.05));
+    ph = Z * 9.0 - t * 0.7 + w1 * 5.0;
+    ph2 = Z * 23.0 - t * 1.3 + X * 0.9 + w1 * 3.0;
+    // Wind lanes: long bands of breeze-ruffled water drifting slowly between glassy stretches.
+    lane = smoothstep(0.5, 0.8, vnoise(vec2(X * 0.13 - t * 0.006, Z * 0.42 + 3.0)));
+    float wamp = 0.4 + 1.1 * lane;
     float dy = (sin(ph) * 0.055 * vis + sin(ph2) * 0.015 * vis2) * zd * zd * wamp;
     float dxr = sin(ph * 0.5 + X * 0.4 + t * 0.3) * 0.012 * zd * zd * vis * wamp;
     m = vec2(uv.x + dxr, max(2.0 * alp_L - uv.y + dy, alp_L));
-    base = skyColor(m);
+    // The sky's reflection: nearer water mirrors sky higher above the horizon than a flat mirror
+    // would (the ripples tilt toward the viewer), so the aurora's light reaches the near water;
+    // smeared vertically by the ripples, more in the wind lanes.
+    float sy = alp_L + d * (1.0 + 2.2 * d) + dy * 3.0;
+    float bl = 0.003 + 0.05 * d * (0.6 + lane);
+    vec3 s0 = texture2D(u_skyTex, vec2(m.x, sy - bl)).rgb;
+    vec3 s1 = texture2D(u_skyTex, vec2(m.x, sy)).rgb;
+    vec3 s2 = texture2D(u_skyTex, vec2(m.x, sy + bl * 1.6)).rgb;
+    base = (s0 * s0 + 2.0 * s1 * s1 + s2 * s2) * 0.5;
   }
-  vec3 col = alp_land(m, base, aL, hz, br, water ? 0.0 : 1.0);
+  vec3 col = alp_land(m, base, aL, sL, hz, br, water ? 0.0 : 1.0);
 
   if (water) {
-    // Water: dimmed reflection (stronger toward the far shore), ripple facet shading, glitter.
-    // By day a clearer mirror over deep blue-green water that turns turquoise in the shallows.
-    float fres = mix(0.80, 0.45, smoothstep(0.0, alp_L, d));
-    vec3 body = mix(vec3(0.02, 0.07, 0.10), vec3(0.02, 0.21, 0.20), smoothstep(0.03, 0.2, d)) * (alp_A + alp_K * 0.3);
-    col = mix(u_c0 * 0.06 + hz * 0.06 + col * fres, body + col * mix(0.9, 0.62, smoothstep(0.0, alp_L, d)), alp_dm);
+    // Reflectance: the far water is a near-perfect mirror; nearer, the dark water body shows through.
+    // In the wind lanes the land's mirror image breaks up into the sky light they catch.
+    col = mix(col, base * 1.3, lane * 0.75 * smoothstep(0.0, 0.03, d));    float fres = mix(0.94, mix(0.66, 0.5, u_day), smoothstep(0.0, alp_L, d));
+    vec3 bodyN = u_c0 * 0.05 + hz * 0.05;
+    // By day: glacial turquoise water (milky with rock flour), deepening away from the shallows.
+    vec3 bodyD = mix(vec3(0.07, 0.42, 0.42), vec3(0.03, 0.26, 0.33), smoothstep(0.06, 0.24, d)) * (alp_A * 0.8 + alp_K * 0.35);
+    col = mix(bodyN, bodyD, alp_dm) * (1.0 - fres) + col * fres;
+    // Ripple facets and the thin bright crests catching the light (the aurora's colour at night).
     col *= 1.0 - 0.10 * vis * (0.5 + 0.5 * sin(ph + 0.6));
     float crest = pow(max(sin(ph + 1.9), 0.0), 24.0) * vis;
-    float dash = smoothstep(0.58, 0.88, vnoise(vec2(X * 7.0, Z * 2.2 + t * 0.1)));
-    col += (col * 1.3 + aL * 0.04 * br) * crest * dash * (0.6 + 0.4 * sin(t * 0.9 + X * 2.0));
+    float dash = 0.0;
+    if (vis > 0.0) dash = smoothstep(0.58, 0.88, vnoise(vec2(X * 7.0, Z * 2.2 + t * 0.1))) * (0.5 + lane);
+    col += (col * 1.1 + mix(sL * 0.5 * br, alp_A * 0.3, alp_dm)) * crest * dash * (0.6 + 0.4 * sin(t * 0.9 + X * 2.0));
     // Sun glitter path under a low sun that is clear of the peaks.
     float gw = 0.025 + d * 0.9;
     float gx = (xs - (u_sun.x - 0.5) * sc_aspect()) / gw;
     float path = exp(-gx * gx) * (0.6 + 0.6 * u_golden) * smoothstep(0.38, 0.5, u_sun.y) * (1.0 - 0.6 * smoothstep(0.45, 0.9, u_sunElev));
     float spk = pow(max(sin(ph2 + w1 * 4.0), 0.0), 10.0) * vis2 * (0.4 + 0.6 * dash);
-    col += alp_K * path * (crest * dash * 3.0 + spk * 1.2 + 0.08) * alp_dm;
+    col += alp_K * (path * (crest * dash * 3.0 + spk * 1.2 + 0.08) + spk * lane * 0.12 * u_day) * alp_dm;
     // Bright waterline and a soft shimmer along the far shore.
     float sh = 0.55 + 0.45 * vnoise(vec2(xs * 40.0 - t * 0.3, t * 0.2));
-    col += mix(mix(aL, vec3(0.8), 0.3) * br, alp_A * 0.5 + alp_K * 0.15, alp_dm) * (exp(-d / (1.3 * pix)) * 0.10 + exp(-d / 0.004) * 0.05 * sh);
-    // Warm window light trailing across the water.
+    col += mix(mix(sL, vec3(0.6), 0.3) * br, alp_A * 0.5 + alp_K * 0.15, alp_dm) * (exp(-d / (1.3 * pix)) * 0.10 + exp(-d / 0.004) * 0.05 * sh);
+    // Warm window light trailing across the water, broken by the ripples.
     float wx0 = sc_world(uv, 0.6).x - alp_cabX;
     float wx = wx0 - 0.009 + sin(ph) * 0.002 * zd * 4.0;
-    float streak = exp(-abs(wx) / (0.0025 + d * 0.02)) * exp(-d / 0.06);
-    col += vec3(1.0, 0.62, 0.30) * streak * (0.55 + 0.45 * abs(sin(ph))) * 0.10 * br * alp_on;
+    float streak = exp(-abs(wx) / (0.0025 + d * 0.02)) * exp(-d / 0.07);
+    col += vec3(1.0, 0.62, 0.30) * streak * (0.5 + 0.5 * abs(sin(ph))) * 0.14 * br * alp_on;
     // Rising fish: now and then rings spread over the water (circles in the lake plane, kept about a
     // pixel thick on screen), off to the sides of the timer.
     vec2 fid = floor(vec2(X, Z) * 0.5);
@@ -783,7 +845,7 @@ vec3 alp_low(vec2 uv, vec3 sky, float br) {
     float rings = 1.0 - smoothstep(0.3 * pix, 1.4 * pix, abs(fr2 - rr * rr) / fgr);
     rings += 0.6 * step(0.3, fage) * (1.0 - smoothstep(0.3 * pix, 1.4 * pix, abs(fr2 - rr * rr * 0.36) / fgr));
     rings *= step(0.75, fh) * (1.0 - fage) * (1.0 - fage) * smoothstep(0.8 * pix, 2.5 * pix, rr / (Z * Z)) * smoothstep(0.1, 0.22, abs(uv.x - 0.5));
-    col = mix(col, col * 1.4 + mix(aL * 0.04 * br, alp_A * 0.2, alp_dm), clamp(rings, 0.0, 1.0) * 0.7);
+    col = mix(col, col * 1.4 + mix(sL * 0.05 * br, alp_A * 0.2, alp_dm), clamp(rings, 0.0, 1.0) * 0.7);
     // A pair of loons paddling a slow loop off the left shore, trailing a V wake.
     float la = t * 0.011 + 1.0;
     vec2 lh = normalize(vec2(-1.3 * sin(la), cos(la)));
@@ -795,18 +857,18 @@ vec3 alp_low(vec2 uv, vec3 sky, float br) {
     vec2 gg = sign(lat) * ln + 0.36 * lh;
     float wake = 1.0 - smoothstep(0.6 * pix, 2.0 * pix, abs(abs(lat) - 0.36 * along) / length(vec2(gg.x * Z, gg.y * Z * Z)));
     col = mix(col, col * 1.6 + hz * 0.2, wake * smoothstep(0.0, 0.15, along) * exp(-max(along, 0.0) / 2.4) * 0.9);
-    float hs = clamp(lh.x * 3.0, -1.0, 1.0);
+    float hs2 = clamp(lh.x * 3.0, -1.0, 1.0);
     vec2 lp2 = lp - lh * 0.55 + ln * 0.22;
     // Only the nearer bird is drawn at each pixel (one call site; they never overlap much).
     bool first = abs(xs - lp.x / lp.y) < abs(xs - lp2.x / lp2.y);
     vec2 lq = first ? lp : lp2;
-    vec3 L = alp_loon(vec2(xs - lq.x / lq.y, uv.y - alp_L - 0.004 + 1.0 / lq.y), (first ? 1.0 : 0.9) / lq.y, hs);
+    vec3 L = alp_loon(vec2(xs - lq.x / lq.y, uv.y - alp_L - 0.004 + 1.0 / lq.y), (first ? 1.0 : 0.9) / lq.y, hs2);
     col *= 1.0 - 0.55 * L.y;
     col = mix(col, mix(u_c0 * 0.04 + aL * 0.02 * br, alp_lit(vec3(0.03, 0.035, 0.04), 0.8, 0.4, alp_L), alp_dm), L.x);
-    col += mix(aL * 0.05 * br, alp_K * 0.14, alp_dm) * L.z;
-    // Mist banks drifting low over the far water (thicker around dawn).
+    col += mix(sL * 0.08 * br, alp_K * 0.14, alp_dm) * L.z;
+    // Mist banks drifting low over the far water (thicker around dawn, glowing with the low sun).
     float mn = vnoise(vec2(xs * 3.0 - t * 0.03, d * 30.0 + t * 0.01)) * 0.6 + vnoise(vec2(xs * 7.0 + t * 0.02, d * 70.0)) * 0.4;
-    col = mix(col, hz * 1.15, exp(-d / (0.035 + 0.02 * alp_mist)) * (0.3 + 0.7 * smoothstep(0.3, 0.75, mn)) * (0.3 + 0.25 * alp_mist));
+    col = mix(col, alp_mistC(hz, xs), exp(-d / (0.035 + 0.03 * alp_mist)) * (0.3 + 0.7 * smoothstep(0.3, 0.75, mn)) * (0.3 + 0.35 * alp_mist));
     if (d < 0.02 && abs(wx0 - 0.062) < 0.03) col = alp_jetty(col, wx0, d, br);
   }
   return col;
@@ -819,7 +881,7 @@ vec3 scene_alpine(vec2 uv, vec3 sky) {
   bool nearEdge = e < 0.42;
   float br = alp_bright();
   vec3 col = sky;
-  if (uv.y > alp_L + 0.31) {
+  if (uv.y > alp_L + 0.34) {
     col = alp_birds(uv, sky);
     if (!nearEdge || uv.y > 0.9) return col;
   } else {
