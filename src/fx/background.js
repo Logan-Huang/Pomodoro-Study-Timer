@@ -1,12 +1,19 @@
 // Living night sky + per-theme nature scenery, rendered in two WebGL passes (see shader.js):
-// the sky into an offscreen texture, then the active scene program over it.
+// the sky into an offscreen texture, then the active scene program over it. The sky pass is two
+// small programs (night sky, sunlit sky): whichever the sun's height needs is drawn, and through
+// blue hour both, blended by the sunlit sky's weight.
 //
 // Scene programs are big, and a first-time compile on Windows (D3D) can take many seconds, so they
 // compile in the background (KHR_parallel_shader_compile) while the plain sky shows, then fade in.
+// Only the sky half needed now compiles at startup; the other follows once the scene is up.
 // Browsers cache compiled programs on disk, so later loads are near-instant; once the active scene
 // is up we quietly pre-compile the others so switching themes is instant too.
+//
+// Resolution adapts both ways: it steps down on slow frames, and where the GPU can be timed it may
+// step up once (see BOOST_*) toward native resolution on big high-DPR screens.
 
-import { VERT, buildSkyShader, buildSceneShader } from './shader.js';
+import { VERT, buildSkyShader, buildSceneShader, skyLitWeight } from './shader.js';
+import { lightAt, hourFor } from './timeofday.js';
 import { SCENE_KEYS, sceneKey, sceneSource } from './scenes/index.js';
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -30,13 +37,26 @@ const SKY_UNIFORMS = [
 const SCENE_UNIFORMS = [...SKY_UNIFORMS, 'u_pulse', 'u_center', 'u_skyTex', 'u_alpha'];
 // Time-of-day values eased together when the time or mode changes.
 const TOD_KEYS = ['day', 'golden', 'sunElev', 'sunX', 'sunY', 'dawn', 'tod'];
-// Resolution: the sky is soft, so it renders at half size; the scenery renders at full device
-// resolution (crisp silhouettes and stars), capped, and steps down automatically on slow GPUs.
+// Resolution: the sky is soft, so it renders at half the scene's resolution; the scenery renders at
+// device resolution (crisp silhouettes and stars), capped, and steps down automatically on slow GPUs.
 const SKY_SCALE = 0.5;
 const SKY_MAX_SIDE = 1600;
 const MAX_SCENE_PIXELS = 2560 * 1600;
 const MAX_DPR = 2;
 const MIN_QUALITY = 0.55;
+// Boost: where the GPU can be timed (WebGL2 + EXT_disjoint_timer_query_webgl2, desktop pointer),
+// both passes are timed for a couple of seconds once the scene is up. If the projected cost at a
+// higher resolution stays within BOOST_SHARE of the frame interval (and BOOST_MAX_MS), the scene
+// may grow toward native resolution (up to BOOST_DPR / BOOST_SCENE_PIXELS, as far as the budget
+// allows) and the sky renders at BOOST_SKY_SCALE. Every machine starts at the standard size, so a
+// slow or untimeable GPU never pays for this; a boost that later runs heavy is dropped for good.
+const BOOST_SKY_SCALE = 0.75;
+const BOOST_SKY_MAX_SIDE = 2880;
+const BOOST_SCENE_PIXELS = 3840 * 2400;
+const BOOST_DPR = 3;
+const BOOST_SHARE = 0.2;
+const BOOST_MAX_MS = 3.5;
+const BOOST_SAMPLES = 90;
 const REVEAL_MS = 1600; // fade-in when a scene finishes compiling after it was requested
 const WARM_DELAY_MS = 8000; // wait after the active scene is up before pre-compiling the others
 const POLL_MS = 120;
@@ -59,7 +79,8 @@ export function initBackground(canvas, options = {}) {
   let buffer = null;
   let skyTex = null;
   let skyFbo = null;
-  let skyProg = null;
+  let skyNight = null; // the sky pass is two programs: night sky and sunlit sky (see shader.js)
+  let skyLit = null;
   const scenes = new Map(); // scene key ('none' = sky only) -> program entry
   let destroyed = false;
   let enabled = true;
@@ -78,6 +99,14 @@ export function initBackground(canvas, options = {}) {
   let quality = 1; // adaptive resolution multiplier for the scene pass
   let slowFrames = 0;
   let frameAvg = 16.7;
+  // GPU-timed boost (see BOOST_*): boostPx > 0 = boosted, with that many scene pixels allowed.
+  let boostPx = 0;
+  let boostOff = false; // ruled out for this session
+  let timer = null; // { ext, idle: [], busy: [] } pairs of TIME_ELAPSED queries (sky pass, scene pass)
+  let gpuSky = 0; // smoothed GPU ms per pass at the current size
+  let gpuScene = 0;
+  let gpuN = 0;
+  let gpuGen = 0; // bumped on resize, so stale results are dropped
 
   // Animated state.
   let colors = flatten(DEFAULT_BG, DEFAULT_ACC);
@@ -143,10 +172,11 @@ export function initBackground(canvas, options = {}) {
     return { program, vs, fs, names, uni: null, ready: false, failed: false, error: null };
   }
 
-  function poll(entry) {
+  // force: wait for the compile to finish (still frames for previews / screenshots only).
+  function poll(entry, force = false) {
     if (!entry || entry.failed) return false;
     if (entry.ready) return true;
-    if (parallel && !gl.getProgramParameter(entry.program, parallel.COMPLETION_STATUS_KHR)) return false;
+    if (parallel && !force && !gl.getProgramParameter(entry.program, parallel.COMPLETION_STATUS_KHR)) return false;
     if (!gl.getProgramParameter(entry.program, gl.LINK_STATUS)) {
       const log = gl.getShaderInfoLog(entry.fs) || gl.getProgramInfoLog(entry.program) || 'unknown error';
       entry.failed = true;
@@ -188,10 +218,25 @@ export function initBackground(canvas, options = {}) {
     gl = canvas.getContext('webgl2', opts) || canvas.getContext('webgl', opts) || canvas.getContext('experimental-webgl', opts);
     if (!gl) throw new Error('WebGL unavailable');
     parallel = gl.getExtension('KHR_parallel_shader_compile');
+    timer = null;
+    gpuN = 0;
+    try {
+      const desktop = window.matchMedia ? window.matchMedia('(pointer: fine)').matches : false;
+      const ext = desktop && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+      if (ext) timer = { ext, idle: [], busy: [] };
+    } catch { timer = null; }
+    if (!timer && !boostPx) boostOff = true;
     skyTex = null;
     skyFbo = null;
     scenes.clear();
-    skyProg = createProgram(buildSkyShader(), SKY_UNIFORMS);
+    // Sky programs are created on first use (see skyProgram), so only the half the time of day
+    // needs compiles at startup, and first in the queue (the time of day itself arrives just after
+    // init, so the local clock picks it); the other follows once the scene is up.
+    skyNight = null;
+    skyLit = null;
+    try {
+      skyProgram(skyLitWeight(lightAt(hourFor('auto')).elevation) > 0.5, true);
+    } catch { /* created on first draw instead */ }
     sceneProgram('none');
     if (sceneWanted !== 'none') sceneProgram(sceneWanted);
     buffer = gl.createBuffer();
@@ -236,6 +281,9 @@ export function initBackground(canvas, options = {}) {
     if (poll(entry)) {
       startTransition(sceneWanted, sceneWantedMs, now);
       resolveWaiters();
+      // Now the other half of the sky, so blue hour can blend them whenever it comes.
+      skyProgram(false, true);
+      skyProgram(true, true);
       scheduleWarm();
     } else if (entry && entry.failed) {
       console.warn(`[fx] scene "${sceneWanted}" unavailable:`, entry.error?.message);
@@ -249,27 +297,71 @@ export function initBackground(canvas, options = {}) {
     while (readyWaiters.length) readyWaiters.shift()();
   }
 
+  // Which sky programs the sun's height needs: the night sky, the sunlit sky, or both (blended)
+  // through blue hour. w: weight of the sunlit sky.
+  function skyNeeds() {
+    const w = skyLitWeight(tod.sunElev);
+    return { w, night: w < 0.999, lit: w > 0.001 };
+  }
+
+  // The night or sunlit sky program, started compiling on first request when create is set.
+  function skyProgram(lit, create) {
+    if (create && gl && !contextLost) {
+      if (lit && !skyLit) skyLit = createProgram(buildSkyShader('lit'), SKY_UNIFORMS);
+      if (!lit && !skyNight) skyNight = createProgram(buildSkyShader('night'), SKY_UNIFORMS);
+    }
+    return lit ? skyLit : skyNight;
+  }
+
+  // True once the sky programs needed now (all: both) are compiled. create: start any that are
+  // missing (draws and previews do; the compile watcher only waits on what exists).
+  function skyReady(all = false, force = false, create = true) {
+    const n = skyNeeds();
+    const okN = !(all || n.night) || poll(skyProgram(false, create), force);
+    const okL = !(all || n.lit) || poll(skyProgram(true, create), force);
+    return okN && okL;
+  }
+
+  // Every sky program created so far has finished compiling.
+  function skyIdle() {
+    return (!skyNight || skyNight.ready || skyNight.failed || poll(skyNight)) && (!skyLit || skyLit.ready || skyLit.failed || poll(skyLit));
+  }
+
+  function skyFailed() {
+    if (skyNight && skyNight.failed) return skyNight;
+    if (skyLit && skyLit.failed) return skyLit;
+    return null;
+  }
+
   // Polls pending compiles even when no animation loop is running (reduced motion, previews).
   let skyShown = false;
+  let skyAllShown = false;
   function watchCompiles() {
     clearTimeout(pollTimer);
     pollTimer = 0;
     if (destroyed || contextLost || !gl) return;
-    const skyReady = poll(skyProg);
-    if (skyProg.failed) {
-      fail(skyProg.error);
+    const skyOk = skyReady(false, false, false);
+    if (skyOk && sceneWanted === scene) {
+      skyProgram(false, true);
+      skyProgram(true, true);
+    }
+    const allOk = skyIdle();
+    const bad = skyFailed();
+    if (bad) {
+      fail(bad.error);
       return;
     }
     if (!rafId) {
       const before = scene;
       settleScene(performance.now());
       // Only redraw when something new can be shown.
-      if (scene !== before || (skyReady && !skyShown)) {
-        skyShown = skyReady;
+      if (scene !== before || (skyOk && !skyShown) || (allOk && !skyAllShown)) {
+        skyShown = skyOk;
+        skyAllShown = allOk;
         requestStill();
       }
     }
-    if (!skyReady || sceneWanted !== scene) pollTimer = setTimeout(watchCompiles, POLL_MS);
+    if (!allOk || sceneWanted !== scene) pollTimer = setTimeout(watchCompiles, POLL_MS);
   }
 
   // After the active scene is up, compile the rest one by one so theme switches are instant later.
@@ -302,17 +394,31 @@ export function initBackground(canvas, options = {}) {
 
   /* ---------- sizing & helpers ---------- */
 
-  function resize() {
+  // Scene and sky sizes for a boost level (0 = standard caps, else the scene pixels allowed). The sky
+  // follows the scene's resolution (as sharp on a high-DPR screen as on a 1x one, and dropping with
+  // it on a slow GPU), capped on the long side.
+  function sizesFor(bpx) {
     const cssW = Math.max(1, canvas.clientWidth || window.innerWidth);
     const cssH = Math.max(1, canvas.clientHeight || window.innerHeight);
-    let scale = Math.min(window.devicePixelRatio || 1, MAX_DPR) * quality;
-    if (cssW * cssH * scale * scale > MAX_SCENE_PIXELS) scale = Math.sqrt(MAX_SCENE_PIXELS / (cssW * cssH));
-    width = Math.max(2, Math.round(cssW * scale));
-    height = Math.max(2, Math.round(cssH * scale));
-    let sky = SKY_SCALE;
-    if (Math.max(cssW, cssH) * sky > SKY_MAX_SIDE) sky = SKY_MAX_SIDE / Math.max(cssW, cssH);
-    skyW = Math.max(2, Math.round(cssW * sky));
-    skyH = Math.max(2, Math.round(cssH * sky));
+    const maxPx = bpx > 0 ? bpx : MAX_SCENE_PIXELS;
+    let scale = Math.min(window.devicePixelRatio || 1, bpx > 0 ? BOOST_DPR : MAX_DPR) * quality;
+    if (cssW * cssH * scale * scale > maxPx) scale = Math.sqrt(maxPx / (cssW * cssH));
+    const w = Math.max(2, Math.round(cssW * scale));
+    const h = Math.max(2, Math.round(cssH * scale));
+    const side = bpx > 0 ? BOOST_SKY_MAX_SIDE : SKY_MAX_SIDE;
+    let sky = bpx > 0 ? BOOST_SKY_SCALE : SKY_SCALE;
+    if (Math.max(w, h) * sky > side) sky = side / Math.max(w, h);
+    return { w, h, sw: Math.max(2, Math.round(w * sky)), sh: Math.max(2, Math.round(h * sky)) };
+  }
+
+  function resize() {
+    const s = sizesFor(boostPx);
+    width = s.w;
+    height = s.h;
+    skyW = s.sw;
+    skyH = s.sh;
+    gpuGen++;
+    gpuN = 0;
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     if (gl && !contextLost && skyTex) {
@@ -433,10 +539,87 @@ export function initBackground(canvas, options = {}) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  function draw(now) {
+  /* ---------- GPU timing (boost) ---------- */
+
+  // Begins timing a frame (a query pair: sky pass, scene pass) when a boost decision is pending or
+  // a boost is in force; null otherwise.
+  function timerBegin() {
+    if (!timer || (boostOff && !boostPx) || timer.busy.length >= 4) return null;
+    try {
+      const q = timer.idle.pop() || { a: gl.createQuery(), b: gl.createQuery(), gen: 0 };
+      q.gen = gpuGen;
+      gl.beginQuery(timer.ext.TIME_ELAPSED_EXT, q.a);
+      return q;
+    } catch {
+      timer = null;
+      return null;
+    }
+  }
+
+  function timerPoll() {
+    if (!timer || !timer.busy.length) return;
+    try {
+      const disjoint = gl.getParameter(timer.ext.GPU_DISJOINT_EXT);
+      while (timer.busy.length) {
+        const q = timer.busy[0];
+        if (!gl.getQueryParameter(q.b, gl.QUERY_RESULT_AVAILABLE)) break;
+        timer.busy.shift();
+        timer.idle.push(q);
+        if (disjoint || q.gen !== gpuGen) continue;
+        const a = gl.getQueryParameter(q.a, gl.QUERY_RESULT) / 1e6;
+        const b = gl.getQueryParameter(q.b, gl.QUERY_RESULT) / 1e6;
+        const k = gpuN < 20 ? 1 / (gpuN + 1) : 0.05;
+        gpuSky += (a - gpuSky) * k;
+        gpuScene += (b - gpuScene) * k;
+        gpuN++;
+      }
+    } catch {
+      timer = null;
+      if (!boostPx) boostOff = true;
+    }
+  }
+
+  // Grants a boost when the measured GPU cost leaves room for it, sized to that room; drops it (for
+  // good) if a boosted frame later runs heavy, e.g. at night or after switching to a richer scene.
+  function considerBoost() {
+    if (!timer || gpuN < BOOST_SAMPLES || sceneDur > 0 || scene !== sceneWanted) return;
+    const budget = Math.min(BOOST_MAX_MS, clamp(frameAvg, 6.9, 33) * BOOST_SHARE);
+    if (boostPx) {
+      if (gpuSky + gpuScene > budget * 1.6) {
+        boostPx = 0;
+        boostOff = true;
+        resize();
+      }
+      return;
+    }
+    if (boostOff) return;
+    boostOff = true; // one decision per session
+    if (quality < 1) return;
+    const lo = sizesFor(0);
+    const hi = sizesFor(BOOST_SCENE_PIXELS);
+    const kSky = (hi.sw * hi.sh) / (lo.sw * lo.sh);
+    const loPx = lo.w * lo.h;
+    const kScene = Math.min((hi.w * hi.h) / loPx, (budget - gpuSky * kSky) / Math.max(gpuScene, 0.01));
+    if (kScene < 1 || (kSky < 1.05 && kScene < 1.05)) return;
+    boostPx = Math.max(loPx, Math.floor(loPx * kScene * 0.95));
+    boostOff = false;
+    resize();
+  }
+
+  function drawSky(entry, c, e, a) {
+    gl.useProgram(entry.program);
+    setShared(entry.uni, c, e, a, skyW, skyH);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // timed: GPU-time this frame (animation loop); force: finish pending compiles first (stills).
+  function draw(now, timed = false, force = false) {
     if (!gl || contextLost || destroyed) return;
-    if (!poll(skyProg)) {
-      if (skyProg && skyProg.failed) fail(skyProg.error);
+    currentTod(now);
+    if (!skyReady(false, force)) {
+      const bad = skyFailed();
+      if (bad) fail(bad.error);
+      else if (!pollTimer && !rafId) pollTimer = setTimeout(watchCompiles, POLL_MS);
       return;
     }
     settleScene(now);
@@ -445,19 +628,32 @@ export function initBackground(canvas, options = {}) {
     const c = currentColors(now);
     const e = currentEnergy(now);
     const a = currentAurora(now);
-    currentTod(now);
     if (now - ringCheck > 1000) {
       ringCheck = now;
       ring = ringCenter();
     }
 
-    // Pass 1: sky -> texture.
+    // Pass 1: sky -> texture. Through blue hour the sunlit sky is blended over the night sky by its
+    // weight (the alpha, the clear-sky fraction, blends with it to 1 - weight * cloud cover).
+    const q = timed ? timerBegin() : null;
+    const sk = skyNeeds();
     gl.bindFramebuffer(gl.FRAMEBUFFER, skyFbo);
     gl.viewport(0, 0, skyW, skyH);
     gl.disable(gl.BLEND);
-    gl.useProgram(skyProg.program);
-    setShared(skyProg.uni, c, e, a, skyW, skyH);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (sk.night) drawSky(skyNight, c, e, a);
+    if (sk.lit) {
+      if (sk.night) {
+        gl.enable(gl.BLEND);
+        gl.blendColor(0, 0, 0, sk.w);
+        gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+      }
+      drawSky(skyLit, c, e, a);
+      gl.disable(gl.BLEND);
+    }
+    if (q) {
+      gl.endQuery(timer.ext.TIME_ELAPSED_EXT);
+      gl.beginQuery(timer.ext.TIME_ELAPSED_EXT, q.b);
+    }
 
     // Pass 2: scene(s) over the sky, to the canvas.
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -475,6 +671,10 @@ export function initBackground(canvas, options = {}) {
     } else {
       drawScene(cur, 1, c, e, a);
     }
+    if (q) {
+      gl.endQuery(timer.ext.TIME_ELAPSED_EXT);
+      timer.busy.push(q);
+    }
   }
 
   function frame(ts) {
@@ -488,19 +688,26 @@ export function initBackground(canvas, options = {}) {
     if (pulse > 0) pulse = Math.max(0, pulse - dt / 1.8);
     mouse[0] += (mouseTarget[0] - mouse[0]) * Math.min(1, dt * 2);
     mouse[1] += (mouseTarget[1] - mouse[1]) * Math.min(1, dt * 2);
-    draw(ts);
+    timerPoll();
+    draw(ts, true);
     adaptQuality(dt * 1000);
+    considerBoost();
     rafId = requestAnimationFrame(frame);
   }
 
   // If frames stay slow (< ~40 fps) for a couple of seconds, render the scenery at a lower
-  // resolution. Only steps down, so it never oscillates.
+  // resolution (a boost, if any, goes first, for good). Only steps down, so it never oscillates.
   function adaptQuality(ms) {
     if (ms <= 0 || ms > 250) return; // ignore tab switches / hitches
     frameAvg += (ms - frameAvg) * 0.05;
     slowFrames = frameAvg > 25 ? slowFrames + 1 : 0;
-    if (slowFrames > 120 && quality > MIN_QUALITY) {
-      quality = Math.max(MIN_QUALITY, quality - 0.15);
+    if (slowFrames > 120 && (boostPx || quality > MIN_QUALITY)) {
+      if (boostPx) {
+        boostPx = 0;
+        boostOff = true;
+      } else {
+        quality = Math.max(MIN_QUALITY, quality - 0.15);
+      }
       slowFrames = 0;
       frameAvg = 16.7;
       resize();
@@ -678,12 +885,13 @@ export function initBackground(canvas, options = {}) {
     },
     /** Resolves once the requested scene's program is compiled (or failed). */
     whenReady() {
-      if (sceneWanted === scene && poll(skyProg)) return Promise.resolve();
+      // (The sky half for another time of day compiles when first drawn; renderNow() waits for it.)
+      if (sceneWanted === scene && skyReady()) return Promise.resolve();
       return new Promise((resolve) => {
         readyWaiters.push(resolve);
         watchCompiles();
       }).then(() => new Promise((resolve) => {
-        const check = () => (poll(skyProg) || skyProg?.failed ? resolve() : setTimeout(check, POLL_MS));
+        const check = () => (skyReady() || skyFailed() ? resolve() : setTimeout(check, POLL_MS));
         check();
       }));
     },
@@ -695,7 +903,7 @@ export function initBackground(canvas, options = {}) {
     /** Draws one frame immediately with all transitions settled (previews / screenshots). */
     renderNow() {
       settle();
-      draw(performance.now());
+      draw(performance.now(), false, true);
     },
     setIntensity(v) {
       intensity = clamp(Number(v), 0, 1.5);
@@ -729,11 +937,13 @@ export function initBackground(canvas, options = {}) {
       window.removeEventListener('pointermove', onMouse);
       try {
         if (gl) {
-          if (skyProg) gl.deleteProgram(skyProg.program);
+          if (skyNight) gl.deleteProgram(skyNight.program);
+          if (skyLit) gl.deleteProgram(skyLit.program);
           for (const e of scenes.values()) gl.deleteProgram(e.program);
           if (buffer) gl.deleteBuffer(buffer);
           if (skyTex) gl.deleteTexture(skyTex);
           if (skyFbo) gl.deleteFramebuffer(skyFbo);
+          if (timer) for (const q of [...timer.idle, ...timer.busy]) { gl.deleteQuery(q.a); gl.deleteQuery(q.b); }
         }
       } catch { /* context already gone */ }
     },

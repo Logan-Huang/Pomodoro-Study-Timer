@@ -1,18 +1,24 @@
 // Scene: Moonlit coast (theme: ocean).
 // A sea seen from the shore that follows the clock: ripples in sets over a long, low swell rolling
-// in, wind slicks that calm the water into mirror streaks, all reflecting the living sky (a
-// glittering moon path in a soft sheen by night, the sun's glitter path by day, a warm sheen once
-// it drops behind the headland) and melting into the haze toward the horizon; turquoise shallows,
-// whitecaps trailing foam streaks, hazy islands with sunlit and shaded flanks, a sloop on the
-// horizon and a small fishing boat at anchor (masthead lamp and lit wheelhouse by night), a
+// in and crossed by a shorter one, drifting gusts (cat's paws) that roughen and darken it, wind
+// slicks that calm it into mirror streaks, all reflecting the living sky (a glittering moon path in
+// a soft sheen by night, the sun's glitter path by day, a warm sheen once it drops behind the
+// headland) and melting into the haze toward the horizon; turquoise shallows, swell crests glowing
+// green where the light shines through them, whitecaps that leave foam streaks and lacy patches,
+// a red can buoy with a slowly pulsing light, hazy islands with sunlit and shaded flanks, a sloop
+// on the horizon and a small fishing boat at anchor (masthead lamp and lit wheelhouse by night), a
 // stratified headland whose flank breaks into buttresses with lit and shadowed planes (its far end
-// hazier than its near one), sea stacks, a nearer buttress and thrift in its turf, a striped
-// lighthouse (after dusk its lantern glows and a slow, soft beam sweeps through the night haze and
-// glances off the water) and a keeper's cottage with a smoking chimney, gulls and a distant skein
-// of birds by day, surf and spray at the cliff foot, faceted lichen-crusted foreground boulders
-// with the swell rising and draining against them and foam threads spreading off them, and
-// drifting sea mist. Lighting blends from palette moonlight to sunlit materials through one set
-// of shared factors. Every helper is prefixed "cst_"; entry point scene_coast.
+// hazier than its near one) under a turf cap with an earthy, grass-fringed lip, with a sea cave at
+// its foot, a seabird colony and its whitewash on the seaward ledges, a thin waterfall down the
+// nearer buttress, sea stacks and thrift; on the skyline gorse, a post-and-wire fence and grazing
+// sheep; a striped lighthouse (after dusk its lantern glows and a slow, soft beam sweeps through
+// the night haze and glances off the water) and a keeper's cottage with a smoking chimney, gulls
+// and a distant skein of birds by day, surf and spray at the cliff foot; in both bottom corners
+// layered granite stones split by joints into lit facets, with lichen, barnacles, wrack and wet
+// feet, the swell rising and draining against them, spray bursting off the bigger swells and foam
+// threads spreading across the water; and drifting sea mist. Lighting blends from palette
+// moonlight to sunlit materials through one set of shared factors. Every helper is prefixed
+// "cst_"; entry point scene_coast.
 export default {
   key: 'coast',
   name: 'Moonlit coast',
@@ -147,6 +153,18 @@ float cst_top(float u) {
   float sh = 1.0 - smoothstep(-0.112, -0.083, u);
   return cst_plat(u) + n * busy - 0.011 * sh * sh;
 }
+// Gorse bushes humped along the cliff top beyond the cottage: height above the turf (unscaled);
+// gs = |slope| of their outline, for its anti-aliasing.
+float cst_gorse(float u, out float gs) {
+  float c = floor(u / 0.021);
+  float h = hash11(c * 4.7 + 1.3);
+  float x = u - (c + 0.5 + (hash11(c * 2.3) - 0.5) * 0.5) * 0.021;
+  float r = 0.0030 + 0.0040 * h;
+  float k = step(0.42, h) * 0.85 * smoothstep(0.035, 0.06, u) * (1.0 - smoothstep(0.46, 0.50, u));
+  float y = sqrt(max(r * r - x * x, 0.0));
+  gs = k * min(abs(x) / max(y, 1e-5), 6.0) * step(abs(x), r);
+  return k * y;
+}
 // Grass tufts in clumps along the turf edge (two interleaved blade rows). bs = |slope| for AA.
 float cst_blades(float x, out float bs) {
   float clump = 0.15 + 0.85 * smoothstep(0.30, 0.70, sc_n1(x * 70.0 + 3.0));
@@ -238,29 +256,68 @@ void cst_stone(float x, vec4 g, vec4 k, float ox, inout vec4 r) {
   r = y > r.x ? vec4(y, s, g.z, xa + ox) : r;
 }
 // Fallen blocks at the foot of the headland (local x, heights unscaled above the waterline).
+// (one loop body rather than seven inlined copies: D3D compile time grows fast with code size)
 vec4 cst_foot(float u) {
   vec4 r = vec4(0.0);
-  cst_stone(u, vec4(-0.106, 0.020, 0.014, -0.35), vec4(2.6, 0.25, 0.35, 2.8), 0.0, r);
-  cst_stone(u, vec4(-0.083, 0.012, 0.007, 0.20), vec4(2.4, 0.15, 0.45, 2.2), 0.0, r);
-  cst_stone(u, vec4(-0.141, 0.008, 0.005, 0.00), vec4(2.4, 0.20, 0.40, 2.4), 0.0, r);
-  cst_stone(u, vec4(0.024, 0.018, 0.010, 0.10), vec4(2.6, 0.20, 0.40, 2.4), 0.0, r);
-  cst_stone(u, vec4(0.050, 0.010, 0.005, -0.10), vec4(2.4, 0.25, 0.45, 2.6), 0.0, r);
-  cst_stone(u, vec4(0.200, 0.024, 0.012, 0.00), vec4(2.6, 0.25, 0.35, 2.2), 0.0, r);
-  cst_stone(u, vec4(0.300, 0.030, 0.016, 0.20), vec4(2.8, 0.20, 0.40, 2.0), 0.0, r);
+  for (int i = 0; i < 7; i++) {
+    if (u_time < -1.0e9) break; // never taken: keeps D3D from unrolling this body
+    float fi = float(i);
+    vec4 g = fi < 0.5 ? vec4(-0.106, 0.020, 0.014, -0.35) : fi < 1.5 ? vec4(-0.083, 0.012, 0.007, 0.20)
+           : fi < 2.5 ? vec4(-0.141, 0.008, 0.005, 0.00) : fi < 3.5 ? vec4(0.024, 0.018, 0.010, 0.10)
+           : fi < 4.5 ? vec4(0.050, 0.010, 0.005, -0.10) : fi < 5.5 ? vec4(0.200, 0.024, 0.012, 0.00) : vec4(0.300, 0.030, 0.016, 0.20);
+    cst_stone(u, g, vec4(2.6, 0.22, 0.40, 2.4) + vec4(0.2, 0.04, 0.05, 0.4) * sin(fi * vec4(2.1, 1.3, 3.7, 0.9)), 0.0, r);
+  }
   return r;
 }
-// Foreground boulders in both bottom corners (desktop widths only), heights above cst_YC.
-vec4 cst_fore(float x) {
-  float xr = x - 0.5 * sc_aspect();
-  float xl = x + 0.5 * sc_aspect();
-  vec4 r = vec4(0.0);
-  cst_stone(xr, vec4(-0.020, 0.085, 0.100, -0.30), vec4(2.0, 0.30, 0.55, 2.6), 0.5 * sc_aspect(), r);
-  cst_stone(xr, vec4(-0.128, 0.052, 0.056, 0.15), vec4(2.3, 0.22, 0.75, 2.0), 0.5 * sc_aspect(), r);
-  cst_stone(xr, vec4(-0.198, 0.026, 0.022, -0.1), vec4(1.8, 0.25, 0.60, 2.2), 0.5 * sc_aspect(), r);
-  cst_stone(xl, vec4(0.040, 0.078, 0.060, 0.25), vec4(2.4, 0.25, 0.45, 1.7), -0.5 * sc_aspect(), r);
-  cst_stone(xl, vec4(0.148, 0.036, 0.028, -0.15), vec4(2.0, 0.35, 0.60, 2.4), -0.5 * sc_aspect(), r);
-  cst_stone(xl, vec4(0.222, 0.019, 0.012, 0.0), vec4(1.8, 0.30, 0.50, 2.2), -0.5 * sc_aspect(), r);
-  return r;
+// Foreground stones in both bottom corners (desktop widths only), back to front on each side
+// (sd -1 left, +1 right): (centre's distance from the screen edge, half-width, height, waterline y;
+// a higher waterline stands farther back). Left: a big outcrop running off the edge, a ledge in
+// front of it and stones stepping down to an awash rock; right: the same under the headland.
+vec4 cst_rockG(float i, float sd) {
+  vec4 l = i < 0.5 ? vec4(0.440, 0.016, 0.009, 0.071) : i < 1.5 ? vec4(0.085, 0.190, 0.132, 0.059)
+         : i < 2.5 ? vec4(0.335, 0.038, 0.019, 0.048) : i < 3.5 ? vec4(0.228, 0.080, 0.066, 0.043) : vec4(0.020, 0.128, 0.048, 0.029);
+  vec4 r = i < 0.5 ? vec4(0.370, 0.013, 0.007, 0.069) : i < 1.5 ? vec4(0.050, 0.145, 0.118, 0.053)
+         : i < 2.5 ? vec4(0.287, 0.034, 0.022, 0.047) : i < 3.5 ? vec4(0.186, 0.072, 0.057, 0.040) : vec4(0.000, 0.100, 0.036, 0.027);
+  return sd < 0.0 ? l : r;
+}
+// Top of a foreground stone, as a fraction of its height, at q (-1..1 across it; it ends a little
+// past 1): straight facets between knots that follow a dome at random heights, so every stone has
+// its own chunky outline, plus a fine crumbly edge. sl = facet slope (fraction per unit q).
+float cst_rtop(float q, float sd, out float sl) {
+  float o = fract(sd * 0.618);
+  float k = (q + 1.0) * 2.4 + o;
+  float i = floor(k);
+  float q0 = (i - o) / 2.4 - 1.0;
+  float q1 = q0 + 1.0 / 2.4;
+  float y0 = sqrt(max(1.0 - q0 * q0, 0.0)) * (0.70 + 0.42 * hash11(i * 1.71 + sd));
+  float y1 = sqrt(max(1.0 - q1 * q1, 0.0)) * (0.70 + 0.42 * hash11(i * 1.71 + 1.71 + sd));
+  sl = (y1 - y0) * 2.4;
+  float y = mix(y0, y1, fract(k));
+  return y + 0.016 * (sc_n1(q * 29.0 + sd * 5.0) - 0.5) * smoothstep(0.0, 0.15, y);
+}
+// 2D Voronoi cells (feature points jittered in a unit grid): returns (distance to the nearest cell
+// border, this cell's hash, the neighbour's across that border); c = offset from p to its point.
+vec3 cst_vor(vec2 p, out vec2 c) {
+  vec2 ip = floor(p);
+  vec2 fp = fract(p);
+  float d1 = 8.0;
+  float d2 = 8.0;
+  vec2 c1 = vec2(0.0);
+  vec2 c2 = vec2(1.0);
+  for (int j = 0; j < 9; j++) {
+    if (u_time < -1.0e9) break; // never taken: keeps D3D from unrolling this body
+    float fj = float(j);
+    vec2 o = vec2(fj - 3.0 * floor(fj / 3.0), floor(fj / 3.0)) - 1.0;
+    vec2 dv = o + 0.1 + 0.8 * hash22(ip + o) - fp;
+    float d = dot(dv, dv);
+    bool nr = d < d1;
+    c2 = nr ? c1 : (d < d2 ? dv : c2);
+    d2 = nr ? d1 : min(d, d2);
+    c1 = nr ? dv : c1;
+    d1 = min(d, d1);
+  }
+  c = c1;
+  return vec3(dot(0.5 * (c1 + c2), normalize(c2 - c1 + 1e-5)), hash21(ip + floor(fp + c1) + 0.37), hash21(ip + floor(fp + c2) + 0.37));
 }
 
 // Shared shading for the headland's rock masses. dl = distance from the seaward edge, below =
@@ -303,8 +360,19 @@ vec3 cst_rockShade(float dl, float below, float s, float fw, float n, float px, 
   // crisp rim on the seaward edge and along the arete
   c += rimC * lf * exp(-dl / (1.3 * px));
   c += rimC * 0.23 * exp(-abs(dl - fw) / (1.2 * px)) * lit;
+  // under the turf a band of dark earth, its overhanging lip casting a thin shadow, with tufts of
+  // grass hanging over the edge
+  float fc = dl / 0.0021;
+  float fh = hash11(floor(fc) * 3.31 + 0.7);
+  float fA = gth * (0.35 + 0.9 * fh * fh) * smoothstep(1.5 * px, 3.0 * px, 0.0021);
+  float fringe = max(1.0 - abs(fract(fc) - 0.5) * 2.0, 0.0) * fA;
+  float aF = aa * sqrt(1.0 + 4.0 * fA * fA / (0.0021 * 0.0021));
+  float sb = gth * 1.55 + fringe * 0.4;
+  float soil = smoothstep(sb + aa, sb - aa, below) * turfK;
+  c = mix(c, c * mix(vec3(0.50), vec3(0.62, 0.44, 0.30), cst_dk), soil);
+  c *= 1.0 - 0.38 * turfK * smoothstep(2.5 * px, 0.0, below - sb) * step(sb, below + 0.5 * px);
   // turf cap (by day also tufts of thrift and grass on some ledges) and a rim along the top
-  float turf = smoothstep(gth + aa, gth - aa, below) * turfK;
+  float turf = smoothstep(gth + fringe + aF, gth + fringe - aF, below) * turfK;
   turf = max(turf, ledge * step(0.62, hash11(ci * 3.3 + bi * 1.1)) * cst_dk);
   c = mix(c, grassC * (0.8 + 0.4 * n), turf);
   // sea pinks: little cushions of thrift flowering in the turf by day
@@ -327,6 +395,23 @@ float cst_lace(vec2 P, float fp, float t, float dens) {
   float ln = smoothstep(wd + g + 0.01, wd - 0.5 * g - 0.01, abs(n - 0.5));
   float patches = smoothstep(0.25, 0.65, wn + 0.45 * dens);
   return mix(ln * patches + 0.45 * dens * dens * patches, 0.25 * dens + 0.1, smoothstep(0.2, 0.6, g));
+}
+
+// A burst of spray thrown up where a swell breaks on a rock: d = offset from its foot, ph = 0..1
+// through the burst, s = its height, sd = seed. A fan of jets that shoots up, hangs, then sinks
+// and drifts downwind as it thins, lacy toward its ragged crown.
+float cst_spray(vec2 d, float ph, float s, float sd, float px) {
+  float r = 1.0 - min(ph * 3.0, 1.0);
+  float grow = 1.0 - r * r;
+  d -= s * vec2(0.45, -0.22) * ph * ph;
+  float rr = length(d);
+  if (rr > 1.25 * s * grow + 0.004 || d.y < -0.006) return 0.0;
+  float th = atan(d.x, max(d.y, 0.0) + 1e-4);
+  float R = s * grow * (0.50 + 0.50 * sc_n1(th * 6.0 + sd * 13.0)) * (0.45 + 0.55 * cos(th)) * (0.85 + 0.25 * ph);
+  float body = smoothstep(R, R * 0.35, rr) * smoothstep(1.15, 0.70, abs(th));
+  float lace = vnoise(vec2(th * 10.0 + sd * 5.0, rr / s * 7.0 - ph * 5.0));
+  float a = smoothstep(0.18, 0.75, body * (0.45 + 1.0 * lace));
+  return a * pow(1.0 - ph, 1.5) * smoothstep(0.0, 0.04, ph);
 }
 
 vec3 scene_coast(vec2 uv, vec3 sky) {
@@ -542,10 +627,14 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
   float topW = 0.0;
   float bsl = 0.0;
   float bl = 0.0;
+  float gor = 0.0;
   if (inA > 0.5) {
-    topW = cst_top(u);
+    float gsl;
+    gor = cst_gorse(u, gsl);
+    topW = cst_top(u) + gor;
     float sway = 0.30 + 0.15 * sin(t * 0.7 + u * 40.0);
-    bl = cst_blades(u - (w - topW) * sway, bsl) * smoothstep(-0.099, -0.093, u);
+    bl = cst_blades(u - (w - topW) * sway, bsl) * smoothstep(-0.099, -0.093, u) * (1.0 - smoothstep(0.0, 0.001, gor));
+    bsl = max(bsl, gsl);
   }
   float topB = topW + bl;
   float dlA = 1.0;
@@ -568,18 +657,58 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
     mP = smoothstep(aaw * nlP, -aaw * nlP, w - rP.x) * step(0.0003, rP.x) * wv;
   }
 
-  // ---- foreground boulders (C)
+  // ---- foreground stones (C): the frontmost stone here (params gC, index idC, its top and the
+  //      outline's slope), the coverage of any stone behind it, and for the water below them the
+  //      mirror images' coverage and the nearest waterline above (depth dyC, that stone's height hC)
   vec2 pC = sc_world(uv, 1.0);
-  vec4 rC = vec4(0.0);
-  float mC = 0.0;
+  float sdC = pC.x < 0.0 ? -1.0 : 1.0;
+  float eC = 0.5 * asp - abs(pC.x);
   // the sea rises and drains against them with the swell, its edge broken by small waves
   float surgeC = 0.5 + 0.5 * sin(t * 0.35 + pC.x * 5.0);
-  float yWC = cst_YC + 0.0050 * surgeC * surgeC + 0.0014 * (sc_n1(pC.x * 90.0 - t * 0.45) - 0.5);
-  if (foreFade > 0.0 && pC.y < 0.17) {
-    rC = cst_fore(pC.x) * vec4(foreFade, foreFade, foreFade, 1.0);
-    float nlC = sqrt(1.0 + rC.y * rC.y);
-    mC = smoothstep(aa * nlC, -aa * nlC, pC.y - cst_YC - rC.x) * step(0.0005, rC.x) * smoothstep(yWC - aa, yWC + aa, pC.y);
+  float wvC = 0.0050 * surgeC * surgeC + 0.0014 * (sc_n1(pC.x * 90.0 - t * 0.45) - 0.5);
+  vec4 gC = vec4(0.0);
+  float idC = 0.0;
+  float topC = 0.0;
+  float slC = 0.0;
+  float covF = 0.0;
+  float covB = 0.0;
+  float refC = 0.0;
+  float dyC = 1.0;
+  float hC = 0.0;
+  if (foreFade > 0.0 && pC.y < 0.23 && eC < 0.50) {
+    float ripC = 0.004 * (vnoise(vec2(pC.x * 40.0, pC.y * 300.0 - t * 0.6)) - 0.5);
+    for (int i = 0; i < 5; i++) {
+      if (u_time < -1.0e9) break; // never taken: keeps D3D from unrolling this body
+      float fi = float(i);
+      vec4 g = cst_rockG(fi, sdC);
+      g.z *= foreFade;
+      // (branch-free: D3D compiles a loop full of conditional writes very slowly)
+      float q = (eC - g.x) / g.y;
+      float sl;
+      float hgt = g.z * cst_rtop(clamp(q, -1.45, 1.45), fi * 7.13 + sdC * 3.1, sl) * step(abs(q), 1.45);
+      float top = g.w + hgt;
+      float yw = g.w + wvC;
+      float slw = sl * g.z / g.y;
+      float nl = sqrt(1.0 + slw * slw);
+      float on = step(0.0004, hgt);
+      float c = smoothstep(aa * nl, -aa * nl, pC.y - top) * smoothstep(yw - aa, yw + aa, pC.y) * on;
+      float tk = step(0.002, c);
+      covB = max(covB, covF * tk);
+      covF = mix(covF, c, tk);
+      gC = mix(gC, g, tk);
+      idC = mix(idC, fi, tk);
+      topC = mix(topC, top, tk);
+      slC = mix(slC, -sdC * slw, tk);
+      // (a stone thinning out toward its end hands over smoothly to the next, so no seams)
+      float dw = yw - pC.y;
+      float wet = step(0.0, dw) * on;
+      float pres = smoothstep(0.0, 0.010, hgt) * wet;
+      refC = max(refC, smoothstep(aa * 2.0, -aa * 2.0, dw + ripC - 0.85 * hgt) * wet);
+      dyC = min(dyC, mix(1.0, dw + (1.0 - pres) * 0.03, wet));
+      hC = max(hC, pres * exp(-max(dw, 0.0) / 0.06));
+    }
   }
+  float mC = max(covF, covB);
   float cover = max(max(max(mA, mF), mP), mC);
 
   // ---- the sea
@@ -595,9 +724,13 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
     // swell sets: groups of bigger swells rolling in toward the shore between calmer lulls
     float sets = 0.80 + 0.42 * smoothstep(-0.4, 0.9, sin(P.y * 0.40 + P.x * 0.05 + t * 0.32 + 2.5 * sc_n1(P.x * 0.05 + 3.0)));
     float m1 = mix(1.0, (0.45 + 1.1 * vnoise(P * vec2(0.10, 0.05) + vec2(t * 0.03, 3.0))) * sets, 1.0 - smoothstep(2.0, 8.0, fpz));
-    float m2 = mix(1.0, 0.55 + 0.9 * vnoise(P * vec2(0.35, 0.20) - vec2(t * 0.05, 1.0)), 1.0 - smoothstep(0.5, 2.0, fpz));
+    // gusts (cat's paws): drifting patches where the wind roughens the ripples and darkens the water
+    float gust = smoothstep(0.55, 0.82, vnoise(P * vec2(0.060, 0.095) + vec2(-t * 0.012, t * 0.020)));
+    float m2 = mix(1.0, (0.55 + 0.9 * vnoise(P * vec2(0.35, 0.20) - vec2(t * 0.05, 1.0))) * (0.75 + 0.85 * gust), 1.0 - smoothstep(0.5, 2.0, fpz));
     vec2 g = vec2(0.0);
     vec2 sv = vec2(0.0);
+    // (steeper ripples out in the middle distance, where they otherwise melt into soft bands)
+    float slB = 1.0 + 0.7 * smoothstep(4.0, 14.0, Z);
     float L = 3.6;
     for (int i = 0; i < 7; i++) {
       if (u_time < -1.0e9) break; // never taken: keeps D3D from unrolling this body
@@ -608,7 +741,7 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
       // crests bend and break up instead of running as straight lines across the bay
       float ph2 = kk * dot(dir, P) + 0.55 * sqrt(kk) * t + fi * 1.93
                 + 1.4 * sin(dot(P, vec2(0.33, 0.05)) * (1.0 + 0.45 * fi) + fi * 2.1);
-      float sl = (fi < 2.0 ? 0.10 : 0.075) * (fi < 3.0 ? m1 : m2);
+      float sl = (fi < 2.0 ? 0.10 : 0.075) * (fi < 3.0 ? m1 : m2) * slB;
       float fp = (abs(dir.x) * fpx + abs(dir.y) * fpz) / L;
       float res = 1.0 - smoothstep(0.07, 0.28, fp);
       // trochoidal profile: sharp crests, broad troughs
@@ -617,10 +750,17 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
       sv += dir * dir * (sl * sl * 0.5 * (1.0 - res));
       L *= 0.64;
     }
-    // A long, low swell rolling in toward the shore under the ripples (its crests bend a little).
+    // A long, low swell rolling in toward the shore under the ripples (its crests bend a little),
+    // crossed by a shorter one from the left: their crests meet and part in long lozenges.
     vec2 swD = vec2(0.17, 0.985);
     float swP = 0.75 * dot(swD, P) + 0.45 * t + 1.8 * sc_n1(P.x * 0.07 + 4.0);
-    vec2 gS = swD * (0.050 * (1.0 - smoothstep(0.08, 0.25, (0.17 * fpx + 0.985 * fpz) * 0.12)) * cos(swP) / (1.0 - 0.3 * sin(swP)));
+    float swR = 1.0 - smoothstep(0.08, 0.25, (0.17 * fpx + 0.985 * fpz) * 0.12);
+    vec2 gS = swD * (0.062 * swR * cos(swP) / (1.0 - 0.45 * sin(swP)));
+    vec2 swD2 = vec2(-0.52, 0.854);
+    float swP2 = 1.25 * dot(swD2, P) + 0.58 * t + 1.2 * sc_n1(P.y * 0.09 + 1.0);
+    gS += swD2 * (0.034 * (1.0 - smoothstep(0.08, 0.25, (0.52 * fpx + 0.854 * fpz) * 0.2)) * cos(swP2) / (1.0 - 0.4 * sin(swP2)));
+    // crest height of the two swells (0..1), for the light glowing through their thin tops
+    float crestS = smoothstep(0.35, 1.0, 0.6 * sin(swP) + 0.4 * sin(swP2)) * swR;
     // Wind slicks: long meandering calm streaks where the ripples die down and the water mirrors
     // the sky (faded to their mean before they get thinner than a few pixels). They calm the sky
     // reflection only, so the glitter path stays whole.
@@ -654,7 +794,11 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
     vec3 deep = mix(mix(u_c0, u_c2, 0.5) * 0.30, mix(vec3(0.012, 0.085, 0.21), vec3(0.03, 0.20, 0.24), shal) * (cst_amb + cst_sun * 0.5), dk);
     vec3 turq = vec3(0.03, 0.26, 0.24) * (cst_amb + cst_sun * 0.6) * dk * (1.0 - 0.85 * gold);
     vec3 body = deep + turq * (0.5 + 0.4 * shal) * smoothstep(0.0, 0.15, g.y);
-    vec3 wc = body * (1.0 - Fr) + refl * Fr;
+    // by day the swells' thin crests glow green where the light shines through them (most toward
+    // the sun), and the gusts' rough water reads darker
+    body += turq * crestS * (0.35 + 0.9 * exp(-abs(uv.x - u_sun.x) * 2.5) * sunUp) * (1.0 - smoothstep(0.5, 4.0, fpz));
+    body *= 1.0 - 0.18 * gust;
+    vec3 wc = body * (1.0 - Fr) + refl * Fr * (1.0 - 0.10 * gust);
 
     // Glitter: anisotropic lobes toward the moon and the sun over resolved slopes; unresolved
     // ripples become crisp sparkles.
@@ -681,6 +825,8 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
               * cst_glint(Kd, rd, g, mix(svG, mix(svG * 1.4, svG * 5.0 + 0.006, hid), aS));
     // and a soft sheen of the same light spread wide around the path over the swell
     glit += mix(moonCol, sunGC, aS) * (wS + wM) * Fr * mix(1.6, 0.35, aS) * exp((dot(R, Kd) - 1.0) * 30.0);
+    vec3 hzC = texture2D(u_skyTex, vec2(uv.x, cst_HOR + 0.015)).rgb;
+    hzC = 2.0 * hzC * hzC;
     float rockHere = 0.0;
 
     // Mirrored headland: rock, lit faces and the lantern's warm streak, broken by ripples.
@@ -706,6 +852,9 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
       vec3 rr = mix(dark * 0.09 + refl * 0.05 + moonCol * (0.030 * litR + 0.020 * litPR),
                     body * (1.0 - Fr) + albS0 * (cst_amb * (0.80 + 0.25 * litPR) + cst_sun * (lamF * (0.75 + 0.6 * litPR) + lamS * litR))
                     * (0.55 + 0.35 * hash11(floor(wr / cst_SB) * 3.71 + 0.2)) * Fr, dk);
+      // (the sea cave's dark mouth, and the waterfall's pale thread)
+      rr *= 1.0 - 0.7 * smoothstep(0.1, -0.1, length(vec2((ur + 0.048) / 0.016, wr / 0.033)) - 1.0) * mR;
+      rr = mix(rr, mix(moonCol * 0.10, foamD * 0.5, dk) * Fr + rr * 0.6, smoothstep(0.004, 0.001, abs(ur - 0.284 - 0.006 * wr)) * step(wr, tpF) * mRF * 0.6);
       wc = mix(wc, rr, rockHere * 0.88);
       // lamp's warm streak
       if (lampOn > 0.001) {
@@ -735,49 +884,55 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
 
     // Foreground boulders: dark reflections, a foam wash churning at their feet as the swell rises
     // and drains, and foam threads spreading off them across the water.
-    if (foreFade > 0.0 && pC.y < 0.12) {
-      float nearC = smoothstep(0.0, 0.012, rC.x);
-      float xr = pC.x - 0.5 * asp;
-      float xl = pC.x + 0.5 * asp;
-      float zone = smoothstep(-0.27, -0.17, xr) + 1.0 - smoothstep(0.17, 0.28, xl);
-      float dyz = (pC.y - yWC) / (0.010 + 0.012 * surgeC);
-      float ld = foreFade * zone * exp(-dyz * dyz) * (0.45 + 0.55 * surgeC);
-      float edgeF = 0.0;
-      if (pC.y < yWC) {
-        float dy = yWC - pC.y;
-        float refC = smoothstep(rC.x + 0.004, rC.x - 0.004, dy + yWC - cst_YC + pert * 0.5) * step(0.0005, rC.x);
-        wc = mix(wc, mix(dark * 0.08 + refl * 0.04, albC * (cst_amb + cst_sun * 0.4) * 0.30 + refl * 0.06, dk), refC * 0.85);
-        float brk = sc_n1(pC.x * 70.0 + t * 0.25);
-        float reach = (0.0020 + 0.0045 * surgeC) * (0.5 + 1.1 * brk);
-        float bub = vnoise(vec2(pC.x * 140.0 + t * 0.15, dy * 520.0 - t * 0.7));
-        edgeF = nearC * smoothstep(reach + 1.2 * px, reach - 0.4 * px, dy) * smoothstep(0.30, 0.55, bub + 0.6 * (1.0 - dy / reach) - 0.3 * (1.0 - brk));
-        ld = max(ld, nearC * exp(-dy / (0.020 + 0.012 * surgeC)));
-      }
-      wc += turq * ld * 0.6;
-      float lace = 0.0;
-      if (ld > 0.004) lace = cst_lace(P, fpz, t, ld) * ld;
-      wc = mix(wc, foamCol, clamp(edgeF * 0.8 + lace * 0.85, 0.0, 1.0));
+    float ldF = 0.0;
+    float edgeF = 0.0;
+    if (foreFade > 0.0 && pC.y < 0.14 && eC < 0.54) {
+      float nearC = hC;
+      float zone = 1.0 - smoothstep(0.33, 0.52, eC);
+      float dyz = (pC.y - cst_YC - 0.008 - wvC) / (0.014 + 0.012 * surgeC);
+      ldF = foreFade * zone * exp(-dyz * dyz) * (0.45 + 0.55 * surgeC);
+      wc = mix(wc, mix(dark * 0.08 + refl * 0.04, albC * (cst_amb + cst_sun * 0.4) * 0.30 + refl * 0.06, dk), refC * 0.85);
+      float brk = sc_n1(pC.x * 70.0 + t * 0.25);
+      float reach = (0.0020 + 0.0045 * surgeC) * (0.5 + 1.1 * brk);
+      float bub = vnoise(vec2(pC.x * 140.0 + t * 0.15, dyC * 520.0 - t * 0.7));
+      edgeF = nearC * smoothstep(reach + 1.2 * px, reach - 0.4 * px, dyC) * smoothstep(0.30, 0.55, bub + 0.6 * (1.0 - dyC / reach) - 0.3 * (1.0 - brk));
+      ldF = max(ldF, nearC * exp(-dyC / (0.020 + 0.012 * surgeC)));
+      wc += turq * ldF * 0.6;
     }
 
-    // Whitecaps: short breaking crests scattered over the open water that flare, then fade and
-    // leave a thin streak of foam drawn out along the crest. Out to mid-distance they are kept at
-    // least a pixel tall (and dimmed to match), so the open sea stays alive without shimmering.
+    // Whitecaps: short breaking crests scattered over the open water (more of them in the gusts)
+    // that flare, then fade and leave a thin streak of foam drawn out along the crest and a lacy
+    // patch that spreads and thins as it drifts. Out to mid-distance they are kept at least a
+    // pixel tall (and dimmed to match), so the open sea stays alive without shimmering.
+    float wcap = 0.0;
+    float wl = 0.0;
+    vec2 wch = vec2(0.0);
     if (fpz < 0.5) {
       vec2 cq = P * vec2(0.34, 0.55) + vec2(0.0, t * 0.05);
       vec2 cid = floor(cq);
       vec2 ch = hash22(cid + 5.3);
       float life = fract(t * 0.045 + ch.x * 9.0);
+      float on = step(0.50 - 0.14 * dk - 0.22 * gust, ch.y);
       float wy0 = 0.05 + 0.05 * life;
       float wy = max(wy0, 0.9 * fpz);
       vec2 co = fract(cq) - 0.5 - (ch - 0.5) * vec2(0.5, 0.4);
-      vec2 cd = co / vec2(0.10 + 0.20 * life, wy);
-      float wcap = exp(-dot(cd, cd)) * smoothstep(0.0, 0.06, life) * (1.0 - life) * (1.0 - life);
+      vec2 cd = co / vec2(0.12 + 0.24 * life, wy);
+      wcap = exp(-dot(cd, cd)) * smoothstep(0.0, 0.06, life) * (1.0 - life) * (1.0 - life);
       wcap *= smoothstep(-0.2, 0.6, sin(P.x * 9.0 + ch.x * 20.0 + t * 0.3) * sin(P.y * 23.0 + ch.y * 9.0) + 0.5 * (1.0 - life));
       float trail = exp(-co.x * co.x / 0.09 - (co.y + 0.04 * life) * (co.y + 0.04 * life) / (wy * wy * 0.5)) * life * (1.0 - life) * 0.9
                   * smoothstep(0.35, 0.65, sc_n1(P.x * 7.0 + ch.x * 9.0));
-      wcap = (wcap + trail * mix(0.25, 0.55, dk)) * step(0.52 - 0.12 * dk, ch.y) * wy0 / wy;
-      wc = mix(wc, foamCol, clamp(wcap * 1.8, 0.0, 1.0) * mix(0.30, 0.85, dk) * (1.0 - smoothstep(0.25, 0.5, fpz)));
+      float lr = length((co + vec2(0.0, 0.05 * life)) / vec2(0.26 + 0.22 * life, 0.16 + 0.16 * life));
+      float sc = on * wy0 / wy * mix(0.30, 0.85, dk) * (1.0 - smoothstep(0.25, 0.5, fpz));
+      wl = smoothstep(1.0, 0.35, lr) * smoothstep(0.08, 0.3, life) * (1.0 - life) * smoothstep(0.12, 0.05, fpz) * mix(0.35, 0.6, dk) * sc;
+      wcap = (wcap + trail * mix(0.25, 0.55, dk)) * sc;
+      wch = ch * 40.0;
     }
+    // One lace of foam threads serves both the surf off the foreground stones and the patches the
+    // whitecaps leave (one call: D3D compiles each copy of it slowly)
+    float useF = step(wl * 0.25, ldF);
+    float lace = cst_lace(mix(P * 1.3 + wch, P, useF), fpz * mix(1.3, 1.0, useF), t, mix(0.2, ldF, useF));
+    wc = mix(wc, foamCol, clamp(edgeF * 0.8 + lace * ldF * useF * 0.85, 0.0, 1.0));
+    wc = mix(wc, foamCol, clamp((wcap + lace * wl * (1.0 - useF)) * 1.8, 0.0, 1.0));
 
     // The beam's reflection, broken into streaks on the wave faces tilted toward it.
     wc += beamCol * beam * (0.25 + 0.75 * Fr) * (0.25 + 1.5 * smoothstep(-0.04, 0.08, gR.y - 0.5 * abs(gR.x)));
@@ -792,8 +947,6 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
 
     // Atmospheric depth: the far sea melts into the haze over the horizon, and a band of sea mist
     // hugs the horizon itself.
-    vec3 hzC = texture2D(u_skyTex, vec2(uv.x, cst_HOR + 0.015)).rgb;
-    hzC = 2.0 * hzC * hzC;
     wc = mix(wc, hzC, exp(s / 0.050) * 0.40 + exp(s / 0.008) * 0.35);
     col = mix(col, wc, seaM);
   }
@@ -841,6 +994,33 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
               * smoothstep(0.35, 0.7, sc_n1(qb.x * 14.0 + t * 0.6)) * mix(0.25, 0.6, dk) * mB);
     float dlb = length(qb - vec2(-0.30, 1.08));
     col += lampCol * lampOn * mB * (exp(-dlb / 0.03) + exp(-dlb / 0.3) * 0.05);
+  }
+
+  // ---- a red can buoy riding the swell out on the open water, its light pulsing slowly after
+  //      dusk; a collar of foam where it meets the water, and its broken reflection
+  vec2 qy = (sc_world(uv, 0.25) - vec2((mix(0.36, 0.215, k) - 0.5) * asp, cst_HOR - 0.077)) / hs;
+  float byb = 0.0010 * sin(t * 0.8);
+  qy.y -= byb;
+  qy.x -= 0.09 * max(qy.y, 0.0) * sin(t * 0.8 + 1.2);
+  if (abs(qy.x) < 0.010 && qy.y > -0.030 && qy.y < 0.032) {
+    float ab = px / hs;
+    float pls = pow(0.5 + 0.5 * sin(t * 0.8 - 1.0), 14.0);
+    vec3 redB = cst_lit(vec3(0.62, 0.12, 0.10), 0.3 + 0.7 * lamF);
+    if (qy.y < 0.0) {
+      float rq = -qy.y;
+      float brk = smoothstep(0.3, 0.7, sc_n1(rq * 900.0 + qy.x * 200.0 - t * 0.9));
+      float rb = smoothstep(0.0048, 0.0038, abs(qy.x)) * smoothstep(0.016, 0.004, rq) * brk;
+      col = mix(col, mix(dark * 0.05, redB * 0.45, dk), rb * 0.5 * seaM);
+      col += vec3(1.0, 0.25, 0.15) * exp(-abs(qy.x) / 0.0012) * smoothstep(0.030, 0.004, rq) * brk * pls * lampOn * 0.6 * seaM;
+    }
+    float can = cst_in(max(abs(qy.x) - 0.0044 * (1.0 - 0.18 * qy.y / 0.016), max(-0.0004 - qy.y, qy.y - 0.016)), ab);
+    float top = cst_in(min(cst_rect(qy.x, 0.0016, qy.y, 0.021, 0.0255), cst_rect(qy.x, 0.6 * ab, qy.y, 0.015, 0.022)), ab);
+    float side = clamp(qy.x / 0.0044, -1.0, 1.0);
+    vec3 bC = mix(dark * 0.10 + moonCol * 0.05 * smoothstep(0.2, -0.9, side), redB * (0.75 + 0.35 * clamp(-side * lft + side * (1.0 - lft), 0.0, 1.0)), dk);
+    col = mix(col, bC, max(can, top));
+    col = mix(col, foamCol, smoothstep(0.0062, 0.0040, abs(qy.x)) * exp(-abs(qy.y + 0.0004) / 0.0007) * (0.35 + 0.3 * sin(t * 0.8 + 2.0)) * seaM);
+    float lb = length(qy - vec2(0.0, 0.0275));
+    col += vec3(1.0, 0.22, 0.12) * (exp(-lb / 0.0010) * (0.25 + 1.3 * pls) + exp(-lb / 0.008) * 0.12 * pls) * lampOn;
   }
 
   // ---- headland rock (A) and the nearer buttress (F)
@@ -901,9 +1081,61 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
                               gth * (1.0 - 0.45 * fF), mix(step(0.02, wdA), 1.0, fF),
                               frontC * hf * kF, keyF * hf, faceA * hf * kF, faceK * (1.0 - 0.1 * fF), rimC, grassC * kF, pl, lft, tg);
     rock *= (0.50 + 0.50 * smoothstep(0.0, 0.035 - 0.005 * fF, w)) * tide;
+    float belowA = (tpA - w) * hs;
+    float surgeR2 = 0.5 + 0.5 * sin(t * 0.45 + 1.0);
+    // a seabird colony on the ledges of the seaward cliff: rows of birds on the ledge lips and the
+    // whitewash streaked down beneath them (by day; at dusk the birds are pale specks)
+    float colM = smoothstep(-0.112, -0.098, u) * smoothstep(0.030, 0.000, u) * smoothstep(0.050, 0.075, w) * smoothstep(0.150, 0.125, w) * (1.0 - fF);
+    if (colM > 0.0) {
+      float bandH = cst_SB * hs;
+      float bf = fract(sA);
+      float cu = u / 0.0050;
+      float ci = floor(cu);
+      // the busy stretches of each ledge: birds crowd them, and whitewash smears the rock below
+      float busyB = smoothstep(0.45, 0.72, sc_n1(u * 95.0 + floor(sA) * 7.0)) * colM;
+      float busyA = smoothstep(0.45, 0.72, sc_n1(u * 95.0 + floor(sA + 1.0) * 7.0)) * colM;
+      float hb = hash11(ci * 7.1 + floor(sA) * 3.3);
+      vec2 bq = vec2((fract(cu) - 0.5 - (fract(hb * 9.7) - 0.5) * 0.5) * 0.0050, bf * bandH - 0.0017 * hs) / (vec2(0.0012, 0.0017) * hs);
+      float bird = smoothstep(1.0, 0.6, length(bq)) * step(hb, 0.85 * busyB) * smoothstep(1.0 * px, 1.8 * px, 0.0012 * hs);
+      float wwash = busyA * exp(-(1.0 - bf) * (2.0 + 2.5 * sc_n1(u * 220.0)));
+      vec3 wwC = mix(moonCol * 0.09 + dark * 0.1, cst_lit(vec3(0.86, 0.85, 0.80), 0.3 + 0.7 * lamS), dk);
+      rock = mix(rock, wwC, wwash * 0.55);
+      vec3 birdC = mix(moonCol * 0.18 + dark * 0.1, cst_lit(vec3(0.97, 0.97, 0.95), 0.4 + 0.6 * lamS) + 0.03, dk);
+      // (white breast, dark back and head on some: guillemots among the kittiwakes)
+      rock = mix(rock, mix(birdC, rock * 0.35, smoothstep(0.0, 0.6, bq.y) * step(0.6, fract(hb * 31.1))), bird);
+    }
+    // a sea cave in the cliff foot: a dark arch the swell surges into, foam slapping inside
+    vec2 cvq = vec2((u + 0.048) / 0.016, w / 0.033);
+    float cvd = length(cvq) - 1.0 + 0.10 * (sc_n1(cvq.x * 5.0 + 2.0) - 0.5);
+    if (cvd < 0.3 && fF < 0.5) {
+      float cave = smoothstep(px / (0.016 * hs), -px / (0.016 * hs), cvd);
+      vec3 caveC = mix(dark * 0.025, rock * 0.10 + sky0 * 0.02, dk) * (0.35 + 0.65 * smoothstep(0.2, 1.0, length(cvq)));
+      float cfm = smoothstep((0.002 + 0.006 * surgeR2) * hs, 0.0, w * hs) * smoothstep(0.35, 0.7, vnoise(vec2(u * 260.0 + t * 0.4, w * 300.0 - t * 0.9)));
+      caveC = mix(caveC, foamR * 0.7, cfm * smoothstep(0.95, 0.3, abs(cvq.x)));
+      rock = mix(rock, caveC, cave);
+      rock += rimC * 0.25 * exp(-abs(cvd) * 0.016 * hs / (1.3 * px)) * step(0.0, cvd) * smoothstep(0.0, 0.5, -cvq.x * lft + cvq.x * (1.0 - lft));
+    }
+    // a thin waterfall spilling over the buttress and down its face into the sea, the rock dark
+    // and wet beside it, spray rising where it lands
+    float wfx = u - 0.284 - 0.0010 * sin(w * 80.0 + 1.0) - 0.006 * w;
+    if (abs(wfx) < 0.012 && fF > 0.5 && w < tpF + 0.002) {
+      float wfw = 0.0007 + 0.0022 * smoothstep(tpF, 0.0, w);
+      float fall = smoothstep(wfw + px, wfw - px, abs(wfx)) * smoothstep(tpF + 0.0005, tpF - 0.002, w);
+      float flow = vnoise(vec2(wfx * 1500.0, w * 45.0 + t * 2.4));
+      rock *= 1.0 - 0.35 * exp(-abs(wfx) / 0.003) * smoothstep(tpF, tpF - 0.006, w);
+      vec3 wfC = mix(moonCol * 0.28 + sky0 * 0.12, foamD * 0.95, dk) * (0.65 + 0.55 * flow);
+      rock = mix(rock, wfC, fall * (0.65 + 0.3 * flow));
+      rock = mix(rock, mix(moonCol * 0.30 + sky0 * 0.2, foamD, dk), exp(-wfx * wfx / 0.00004 - w * w / 0.00012) * 0.45);
+    }
+    // gorse: dense dark clumps on the skyline, lit on top
+    if (gor > 0.0 && fF < 0.5) {
+      float gb = belowA / max(gor * hs, 1e-4);
+      float gm = smoothstep(1.15, 0.85, gb);
+      vec3 gorC = grassC * vec3(0.50, 0.72, 0.42) * (0.7 + 0.6 * smoothstep(0.7, 0.0, gb)) * (0.85 + 0.3 * vnoise(vec2(u, v) * 900.0));
+      rock = mix(rock, gorC + rimC * 0.4 * exp(-belowA / (1.3 * px)), gm);
+    }
     rock = mix(rock, foamR, wash * 0.5);
     // warm light from the lantern and the cottage window
-    float belowA = (tpA - w) * hs;
     rock += lampCol * lampOn * (1.0 - fF) * (0.06 * exp(-length(vec2(u - uL, v - tt)) / 0.022) * exp(-belowA / 0.012)
           + 0.10 * exp(-length((vec2(u, v) - winP) * vec2(0.6, 1.3)) / 0.007) * smoothstep(0.008, 0.003, belowA));
     rock = mix(rock, sky0 * 0.85, exp(-w / 0.022) * (0.22 - 0.04 * fF));
@@ -1028,6 +1260,37 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
   }
   col += lampGlow * (1.0 - mC);
 
+  // ---- on the plateau behind the cliff edge (only their upper parts show over the skyline): a
+  //      post-and-wire fence running inland from the cottage, and sheep grazing beyond it
+  float hT = (w - topB) * hs;
+  if (inA > 0.5 && u > -0.016 && u < 0.47 && hT > -aa && hT < 0.014 * hs) {
+    float above = smoothstep(-aa, aa, hT);
+    float hG = (w - topW + gor) * hs;
+    float fcu = (u + 0.004) / 0.0118;
+    float fci = floor(fcu);
+    float fh = hash11(fci * 5.3 + 0.2);
+    float pdx = (fract(fcu) - 0.5 - (fh - 0.5) * 0.25) * 0.0118 * hs - (fh - 0.5) * 0.25 * hG;
+    float post = smoothstep(0.95 * px, 0.25 * px, abs(pdx)) * step(hG, (0.0058 + 0.0010 * fh) * hs);
+    float wire = max(smoothstep(0.75 * px, 0.15 * px, abs(hG - 0.0030 * hs)), smoothstep(0.75 * px, 0.15 * px, abs(hG - 0.0052 * hs))) * 0.65;
+    float fence = max(post, wire) * step(u, 0.43) * (1.0 - smoothstep(0.40, 0.43, u));
+    col = mix(col, mix(dark * 0.14, cst_lit(vec3(0.33, 0.29, 0.24), 0.35 + 0.5 * lamT), dk), fence * above);
+    // (one sheep to a stretch of the plateau, where the hash puts one; each grazes, now and then
+    // lifting its head)
+    float scl = (u - 0.150) / (0.046 * hs);
+    float sci = floor(scl);
+    float sh = hash11(sci * 7.7 + 2.0);
+    if (scl > 0.0 && scl < 6.0 && sh > 0.22) {
+      float dir = sh < 0.6 ? -1.0 : 1.0;
+      vec2 sq = vec2((fract(scl) - 0.5 - (hash11(sci * 3.1) - 0.5) * 0.4) * 0.046 - 0.0012 * sin(t * 0.013 + sci * 1.9), hG / hs - 0.0010);
+      float up = smoothstep(0.3, 0.7, sin(t * 0.09 + sci * 2.3));
+      float sm = smoothstep(px / (0.0021 * hs), -px / (0.0021 * hs), length(sq / vec2(0.0034, 0.0021)) - 1.0);
+      float hm = smoothstep(px / (0.0010 * hs), -px / (0.0010 * hs), length((sq - vec2(dir * 0.0036, 0.0002 + 0.0016 * up)) / vec2(0.0013, 0.0010)) - 1.0);
+      vec3 wool = mix(moonCol * 0.10 + dark * 0.15 + moonCol * 0.10 * smoothstep(0.0, 0.0021, sq.y),
+                      cst_lit(vec3(0.86, 0.84, 0.78), 0.35 + 0.65 * lamT) * (0.85 + 0.15 * smoothstep(-0.002, 0.002, sq.y)), dk);
+      col = mix(col, wool, sm * above);
+      col = mix(col, mix(dark * 0.10, vec3(0.06, 0.05, 0.05), dk), hm * above * (1.0 - sm * 0.5));
+    }
+  }
   // ---- grass tufts stand in front of the cottage and tower feet
   if (mA > 0.001 && u > -0.09 && u < -0.015) {
     float blm = smoothstep(topB + aaw, topB - aaw, w) * smoothstep(topW - 0.0012 - aaw, topW - 0.0012 + aaw, w);
@@ -1079,34 +1342,83 @@ vec3 scene_coast(vec2 uv, vec3 sky) {
     col = mix(col, mix(moonCol * 0.50 + sky0 * 0.2, foamD * 1.05, dk), clamp(spr * (0.35 + 0.9 * sn), 0.0, 1.0) * 0.55);
   }
 
-  // ---- foreground boulders (C): faceted, lit facets and rims, mottled faces, lichen, wet feet
+  // ---- foreground stones (C): rounded granite split by joints into facets that follow its form,
+  //      lit by the key light with a crisp rim along the top; orange lichen on the dry crowns, a
+  //      band of barnacles, a mat of wrack at the waterline, wet glossy feet and clinging foam
   if (mC > 0.001) {
-    float below = cst_YC + rC.x - pC.y;
-    vec3 nT = normalize(vec3(-rC.y, 1.0, -0.35));
-    float dT = max(dot(nT, Ldir), 0.0);
-    float mott = vnoise(pC * vec2(70.0, 52.0) + rC.w * 3.0);
-    vec3 base = mix(dark * 0.13 + sky0 * 0.035, albC * cst_amb, dk);
-    // facets run down from the silhouette's corners; light fades into the shadowed front
-    float fall = exp(-below / (0.45 * rC.z + 0.004));
-    vec3 rcol = base * (0.70 + 0.55 * mott) * mix(0.70, 1.0, smoothstep(cst_YC, cst_YC + rC.z, pC.y));
-    rcol += mix(moonCol * (0.035 + 0.11 * dT * dT), albC * cst_sun * (0.15 + 0.85 * dT), dk) * fall * (0.8 + 0.4 * mott);
-    // a ridge runs down from the apex: the plane facing the key light lit, the other shadowed
-    float side = pC.x - rC.w - (cst_YC + rC.z - pC.y) * 0.32;
-    float lp = smoothstep(aa, -aa, side);
-    lp = mix(1.0 - lp, lp, lft);
-    rcol *= mix(0.78, 1.12, lp);
-    rcol += mix(moonCol * 0.030, albC * cst_sun * 0.30, dk) * lp * (1.0 - fall) * (0.8 + 0.4 * mott);
-    rcol += rimC * 0.27 * exp(-abs(side) / (1.1 * px)) * smoothstep(0.0, 0.012, below);
-    rcol += mix(moonCol * 0.22, cst_sun * 0.10, dk) * dT * exp(-below / (1.3 * px));
-    // lichen crusts on the dry upper stone by day
-    float wet = exp(-(pC.y - cst_YC) / 0.014);
-    rcol = mix(rcol, rcol * vec3(1.40, 1.22, 0.78), smoothstep(0.52, 0.66, mott) * smoothstep(0.50, 0.72, vnoise(pC * vec2(300.0, 240.0))) * dk * (1.0 - wet) * 0.45);
-    // wet, glossy feet reflecting the sky, then the foam the surge leaves clinging as it drains
-    rcol = mix(rcol, rcol * 0.6 + sky0 * 0.14, wet * 0.6);
-    float spray = smoothstep(0.003 + 0.012 * surgeC, 0.0, pC.y - yWC)
-                * smoothstep(0.4, 0.75, vnoise(vec2(pC.x * 90.0, (pC.y - yWC) * 140.0 - t * 0.4)));
+    float cxC = sdC * (0.5 * asp - gC.x);
+    vec2 lp = vec2(pC.x - cxC, pC.y - gC.w);
+    float hgt = max(topC - gC.w, 1e-3);
+    float vq = clamp(lp.y / hgt, 0.0, 1.0);
+    float below = topC - pC.y;
+    float seed = idC * 7.13 + sdC * 3.1;
+    float szC = clamp(gC.z / 0.06, 0.35, 1.0);
+    // facets: each joint-bounded plane (wider than tall) takes the stone's normal at its centre,
+    // tilted a little
+    float cs = 0.010 + 0.26 * gC.z;
+    vec2 cc;
+    vec3 vr = cst_vor(lp / (cs * vec2(1.6, 1.0)) + seed * 3.0, cc);
+    vec2 cp = lp + cc * cs * vec2(1.6, 1.0);
+    float vc = clamp(cp.y / hgt, 0.0, 1.0);
+    vec2 hn = hash22(vec2(vr.y * 91.0, seed)) - 0.5;
+    vec3 nF = vec3(clamp(cp.x / gC.y, -1.2, 1.2) * 0.9 + 0.8 * hn.x, mix(-0.25, 1.4, vc * vc) + 0.7 * hn.y, -1.0);
+    vec3 nD = vec3(clamp(lp.x / gC.y, -1.2, 1.2) * 0.9, mix(-0.25, 1.4, vq * vq), -1.0);
+    vec3 nT = normalize(vec3(-slC, 1.0, -0.45));
+    vec3 n = normalize(mix(normalize(mix(nD, nF, 0.8)), nT, exp(-below / (0.08 * hgt + 0.002))));
+    float lam = max(dot(n, Ldir), 0.0);
+    float skyF = 0.55 + 0.45 * clamp(n.y, -0.5, 1.0);
+    float mott = vnoise(pC * vec2(55.0, 42.0) + seed);
+    float grain = mix(0.5, vnoise(pC * 240.0 + seed), smoothstep(2.0 * px, 5.0 * px, 1.0 / 240.0));
+    float tone = (0.80 + 0.32 * mott + 0.20 * (grain - 0.5)) * (0.88 + 0.24 * hash11(vr.y * 13.0));
+    // (each stone its own warmer or cooler grey)
+    vec3 albCs = albC * mix(vec3(1.12, 1.0, 0.86), vec3(0.92, 0.97, 1.07), hash11(seed * 1.3 + 0.5));
+    vec3 rcol = mix((dark * 0.12 + sky0 * 0.035 * skyF + moonCol * 0.19 * lam) * tone,
+                    albCs * tone * (cst_amb * skyF + cst_sun * lam), dk);
+    // joints: dark hairline cracks along some facet borders (the others are just a change of plane)
+    float crk = smoothstep(1.5 * px, 0.35 * px, vr.x * cs) * step(0.45, fract((vr.y + vr.z) * 7.31));
+    rcol *= 1.0 - 0.62 * crk * smoothstep(0.0, 0.006, below);
+    // crisp rim of light along the top where it faces the key (the edge turns away from us)
+    rcol += mix(moonCol * 0.34, cst_sun * 0.14 + rimC * 0.4, dk) * max(dot(normalize(vec3(-slC, 1.0, 0.25)), Ldir), 0.0) * exp(-below / (1.3 * px));
+    // lichen on the dry crowns by day: orange crusts, facet by facet
+    float hz = lp.y;
+    float dry = smoothstep(0.020 * szC, 0.040 * szC, hz) * smoothstep(0.30, 0.70, vq);
+    rcol = mix(rcol, rcol * vec3(1.50, 1.20, 0.58), smoothstep(0.54, 0.72, mott) * (0.35 + 0.65 * grain) * step(0.45, vr.y) * dry * dk * 0.75);
+    // wrack: a dark olive mat at the waterline with a ragged, frond-tipped top
+    float wTop = (0.0040 + 0.0070 * sc_n1(pC.x * 210.0 + seed)) * szC;
+    float weed = smoothstep(wTop + 0.7 * aa, wTop - 0.7 * aa, hz);
+    // barnacles: a pale, speckled crust above it, thinning upward
+    float bTop = wTop + (0.010 + 0.014 * sc_n1(pC.x * 64.0 + seed * 2.0)) * szC;
+    float bden = 1.0 - smoothstep(wTop, bTop + 0.006 * szC, hz);
+    float barn = bden * (0.15 + 0.55 * grain) * (1.0 - weed) * step(0.0, hz);
+    vec3 barnC = mix(dark * 0.10 + moonCol * 0.07 * skyF, vec3(0.64, 0.62, 0.56) * (cst_amb * skyF + cst_sun * lam), dk);
+    rcol = mix(rcol, mix(rcol, barnC, 0.35), smoothstep(bTop, wTop, hz) * (1.0 - weed) * step(0.0, hz));
+    rcol = mix(rcol, barnC * (0.8 + 0.4 * grain), barn * 0.7);
+    vec3 weedC = mix(dark * 0.05, vec3(0.19, 0.14, 0.05) * (cst_amb * skyF + cst_sun * lam * 0.8), dk);
+    rcol = mix(rcol, weedC * (0.6 + 0.8 * grain), weed);
+    // wet, glossy feet up to the surge's high-water mark, sheened with the sky
+    float wetH = (0.008 + 0.016 * surgeC) * szC + 0.003;
+    float wet = smoothstep(wetH, wetH * 0.5, hz);
+    rcol = mix(rcol, rcol * 0.55 + sky0 * (0.06 + 0.10 * clamp(n.y, 0.0, 1.0)), wet * 0.75);
+    // and the foam the surge leaves clinging at the foot
+    float spray = smoothstep(0.003 + 0.012 * surgeC, 0.0, hz - wvC)
+                * smoothstep(0.4, 0.75, vnoise(vec2(pC.x * 90.0, (hz - wvC) * 140.0 - t * 0.4)));
     rcol = mix(rcol, mix(moonCol * 0.40, foamD, dk), spray * 0.5);
+    // a dark crevice where a stone stands in front of another
+    rcol = mix(mix(dark * 0.04, albC * cst_amb * 0.12, dk), rcol, covF / max(mC, 1e-4));
     col = mix(col, rcol, mC);
+  }
+
+  // ---- spray thrown up where the bigger swells of a set break on the foreground stones (one burst
+  //      per surge, at its height; some swells are too small to throw any)
+  if (foreFade > 0.0 && pC.y < 0.25 && eC < 0.46) {
+    float sxC = sdC * (0.5 * asp - (sdC < 0.0 ? 0.293 : 0.243));
+    float cyc = (t * 0.35 + sxC * 5.0 - 1.0) / 6.2831853;
+    float big = hash11(floor(cyc) * 3.7 + sdC);
+    float phS = fract(cyc) / 0.38;
+    if (big > 0.3 && phS < 1.0) {
+      float sp = cst_spray(vec2(pC.x - sxC, pC.y - 0.044), phS, (0.030 + 0.065 * big * big) * foreFade, floor(cyc) + sdC, px);
+      col = mix(col, mix(moonCol * 0.50 + sky0 * 0.25, foamD * 1.05, dk), sp * 0.85);
+    }
   }
 
   // the beam in the air: over the sky, and in front of the headland where it passes before it

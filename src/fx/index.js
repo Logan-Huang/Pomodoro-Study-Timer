@@ -82,7 +82,7 @@ function applyScenery(ms) {
   const showScene = v.scenery !== false && v.background !== false;
   background.setScene(showScene ? t.scene : 'none', ms);
   background.setAurora(showScene ? t.aurora ?? 1 : 1, ms);
-  particles?.setWeather?.(v.scenery !== false ? t.weather : 'none');
+  particles?.setWeather?.(v.scenery !== false ? t.weather : 'none', THEMES[themeKey()] ? themeKey() : 'aurora');
 }
 
 function safe(fn, label) {

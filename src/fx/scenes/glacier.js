@@ -3,26 +3,33 @@
 //
 // Layers, far to near: silver moon with maria and rayed craters, a wide glow in the frosty air and a
 // faint 22-degree ice halo (upper left, night only), a few alpine choughs by day -> hazy far range with
-// a lone central peak -> two glaciated massifs framing the valley (lit and shadowed planes from a
-// leaning arete, faceted spurs with rock buttresses and broken rock bands, smooth glaciers in the
-// cirques, shade lifted by light bounced off the cloud sea, silver spindrift banners off the summits, a
-// roped team of three on a ridge with headlamps at night) -> sea of cloud in the valley (rows of soft
-// domed billows, moon-silver crowns and silver linings, slow drift) -> snowy moraines with clustered
-// spruce stands and erratic boulders -> sculpted snow drifts (moonlit crests settling into blue shade,
-// soft wind swells, a sheen toward the key light, lit lips, cornice shadows, sastrugi, a restrained
-// crust sparkle) with a climbers' tent glowing from its lantern, bootprints and a skier's linked turns
-// -> snow-laden spruces at the right edge.
+// a lone central peak -> a nearer serrated ridge stepping down between the massifs -> two glaciated
+// massifs framing the valley (lit and shadowed planes from a leaning arete, faceted spurs with rock
+// buttresses and cliff bands of bedded rock whose layers bend into chevrons over the relief and carry
+// snow on their ledges, snow couloirs fanning down the troughs, glaciers in the cirques with a
+// bergschrund and a band of crevasses, shade lifted by light bounced off the cloud sea, silver
+// spindrift banners off the summits, a roped team of three on a ridge with headlamps at night, a
+// bivouac hut's lit window high on the right massif) -> sea of cloud in the valley (rows of soft domed
+// billows, moon-silver crowns and silver linings, slow drift) -> snowy moraines with clustered spruce
+// stands (snow on their tiers), erratic boulders and a stone hut with a glowing window and chimney
+// smoke -> sculpted snow drifts (moonlit crests settling into blue shade, soft wind swells, a sheen
+// toward the key light, lit lips, cornice shadows, fine ripples and a field of sastrugi in perspective,
+// a restrained crust sparkle) with a frozen tarn of black ice (mirroring the sky, reflected stars,
+// pressure cracks, wind-blown snow), faceted snow-capped boulders with lee drifts (one framing the
+// left edge), a climbers' tent glowing from its lantern with skis and poles planted beside it,
+// bootprints, a hare's tracks and a skier's linked turns -> snow-laden spruces at the right edge.
 //
 // Time of day: one key light (the moon up-left at night, the sun while it is up) and one set of
 // materials whose parameters blend with daylight, so every layer is shaded once. At sunrise / sunset
 // the valley sinks into violet shade (only the drift crests catch the last light) while the summits
 // flare with alpenglow; after sunset the moon takes over as the key while the afterglow still paints
 // the faces turned to the set sun rose; by day the snow is sunlit white with sky-blue shade that
-// mirrors the horizon; at night it is silver moonlight over deep blue. Lights (tent lantern,
-// headlamps) follow sc_lights().
+// mirrors the horizon; at night it is silver moonlight over deep blue. Lights (tent lantern, hut and
+// bivouac windows, headlamps) follow sc_lights().
 //
 // Compile budget: D3D inlines every call and unrolls every loop, so looping helpers are called from as
-// few sites as possible and the silhouettes carry analytic slopes instead of extra evaluations.
+// few sites as possible and the silhouettes carry analytic slopes instead of extra evaluations. Keep
+// texture reads (skyColor, u_skyTex) out of branches: the tarn's sky sample is taken up front.
 export default {
   key: 'glacier',
   name: 'Moonlit glacier',
@@ -81,6 +88,14 @@ float gla_farEnv(float x) {
   float h = 0.200 + 0.018 * sin(x * 5.3 + 2.0) + 0.012 * sin(x * 11.0 + 0.4);
   h = gla_smaxD(vec2(h, 0.0), gla_peakD(x, 0.03, 0.325, 0.62, 0.78), 0.025).x;
   return gla_smaxD(vec2(h, 0.0), gla_peakD(x, -0.075, 0.278, 0.9, 0.5), 0.02).x;
+}
+
+// A nearer, lower ridge stepping down between the massifs (value only): serrated crests from ridged
+// value noise, rising toward the massifs at the sides.
+float gla_midEnv(float x) {
+  float r1 = 1.0 - abs(2.0 * sc_n1(x * 6.0 + 4.0) - 1.0);
+  float r2 = 1.0 - abs(2.0 * sc_n1(x * 19.0 + 9.0) - 1.0);
+  return 0.212 + 0.030 * r1 * r1 + 0.011 * r2 * r2 + 0.03 * smoothstep(0.12, 0.5, abs(x + 0.03));
 }
 
 // Ridged 1D noise with its derivative (value, d/dx): crisp gendarmes and notches along the crests.
@@ -180,7 +195,7 @@ vec3 gla_shadeMassif(vec2 p, float top, float slope, float eTop, vec3 lit, vec3 
   // that dips in a U across each cirque and climbs toward the bounding ridges.
   float yB = mix(eTop, 0.205, 0.56) + 0.03 * T1.x * T1.x + 0.012 * (sc_n1(u * 9.0 + 4.0) - 0.5);
   float gz = yB - p.y;
-  float glac = smoothstep(-0.006, 0.010, gz);
+  float glac = smoothstep(-0.003, 0.006, gz);
 
   // Facet normal: flank side + spur tilt across the fall line (flattened on the glaciers, which also
   // face up more).
@@ -208,11 +223,50 @@ vec3 gla_shadeMassif(vec2 p, float top, float slope, float eTop, vec3 lit, vec3 
   // same facets so each buttress shows a lit and a shaded side (no dark hatching).
   float nB = vnoise(vec2(u * 9.0 + 5.0, d * 22.0 + 3.0 * T1.x));
   float bAA = max(0.015, 20.0 / u_res.y);
-  float band = smoothstep(0.65 - bAA, 0.65 + bAA, nB + 0.28 * T1.x - 0.12) * (1.0 - glac) * smoothstep(0.015, 0.05, d);
+  float band = smoothstep(0.65 - bAA, 0.65 + bAA, nB + 0.28 * T1.x - 0.09 + 0.08 * alt) * (1.0 - glac) * smoothstep(0.012, 0.04, d);
   float rockAmt = max(T1.w * det * (1.0 - 0.75 * glac), band) * smoothstep(0.003, 0.014, d);
+  // Couloirs: snow gullies down the troughs between the big and the fine spurs, cutting the rock.
+  float x1 = u * 11.0 + 3.0 + 0.45 * me;
+  float x2 = u * 27.0 + 11.0 + 0.6 * me;
+  // Narrow under the crest, fanning out downslope; only some of the fine troughs hold one.
+  float cw1 = (0.015 + 0.07 * smoothstep(0.0, 0.16, d)) * (0.3 + sc_n1(d * 11.0 + floor(x1 + 0.5) * 3.7));
+  float cw2 = (0.03 + 0.08 * smoothstep(0.0, 0.12, d)) * smoothstep(0.6, 0.8, hash11(floor(x2 + 0.5) * 5.1));
+  float coul = max(1.0 - smoothstep(cw1 - pw * 11.0, cw1 + pw * 11.0, abs(fract(x1 + 0.5) - 0.5)),
+                   1.0 - smoothstep(cw2 - pw * 27.0, cw2 + pw * 27.0, abs(fract(x2 + 0.5) - 0.5)));
+  rockAmt *= 1.0 - coul * det;
+  // Strata: the rock is bedded in layers of uneven thickness (dipping gently to the left) that bend
+  // into chevrons over the spurs and gullies (the bedding cut by the relief); each darkens toward its
+  // overhanging foot, and some carry snow on their ledges in broken dashes. Faded out before the
+  // layers reach the pixel.
+  float by = p.y - 0.16 * x;
+  float sy = by * 85.0 + 1.6 * me + 0.7 * sin(by * 31.0 + x * 4.0) + 2.4 * T1.x + 0.9 * T2.x;
+  float sf = fract(sy);
+  float spx = 150.0 / u_res.y;
+  float sFade = smoothstep(0.30, 0.15, spx) * rockAmt;
+  float ldN = sc_n1(x * 38.0 + floor(sy) * 7.3);
+  float ldW = 0.03 + 0.10 * smoothstep(0.5, 0.85, ldN);
+  float ledge = (1.0 - smoothstep(ldW, ldW + spx, sf)) * smoothstep(0.5, 0.62, ldN) * sFade;
   vec3 rkL = mix(litS * 0.36 + rock * 0.8, rock * 1.25 + litS * 0.12, X);
   vec3 rkS = mix(shdS * 0.62 + rock * 0.3, rock * 0.5 + shdS * 0.32, X);
-  col = mix(col, mix(rkS, rkL, light), rockAmt * 0.92);
+  // Each layer darkens toward its overhanging foot, deepest just under a snowy ledge.
+  vec3 rkC = mix(rkS, rkL, light) * (1.0 - 0.18 * sFade * smoothstep(0.45, 1.0, sf));
+  col = mix(mix(col, rkC, rockAmt * 0.92), col * 1.02, ledge * 0.85);
+  // Bergschrund: the dark crack where each glacier pulls away from the steep face above it.
+  float bq = (gz - 0.0048 - 0.0012 * sin(u * 37.0)) / max(aa * 0.55, 0.0005);
+  float berg = exp(-bq * bq) * smoothstep(-0.2, 0.3, sin(u * 13.0 + 2.0) + 0.6 * sin(u * 4.7)) * det * (1.0 - rockAmt);
+  // Crevasses: a band of transverse cracks where each glacier steepens below the bergschrund, gently
+  // bowed downhill and broken into segments; a shadowed slot with a lit lower lip.
+  float cc = gz * 70.0 + 0.9 * sin(u * 17.0 + 1.3) + 0.2 * sin(u * 31.0);
+  float cpx = 70.0 * 1.2 / u_res.y;
+  float cfr = fract(cc) - 0.5;
+  float cvN = sc_n1(u * 40.0 + floor(cc) * 13.0);
+  float cvM = smoothstep(0.50, 0.66, cvN) * smoothstep(0.012, 0.024, gz) * smoothstep(0.085, 0.05, gz) * smoothstep(0.16, 0.08, cpx) * det * (1.0 - rockAmt);
+  // Lens-shaped: widest mid-segment, tapering to nothing at the ends.
+  float cvW = 0.07 * smoothstep(0.50, 0.75, cvN);
+  float slot = (1.0 - smoothstep(cvW, cvW + cpx, abs(cfr + 0.03))) * cvM;
+  float lip = (1.0 - smoothstep(0.02, 0.02 + cpx, abs(cfr - 0.05 - cvW))) * cvM;
+  col = mix(col, shdS * mix(0.50, 0.70, X) + fill * 0.03, max(berg * 0.75, slot * 0.65 * glac));
+  col += litS * 0.10 * lip * glac * light;
 
   // Crest rim light, strongest on the key-facing crest facets.
   float rimD = exp(-d / max(0.0020, aa));
@@ -437,26 +491,101 @@ vec2 gla_grass(vec2 p, float base, float t) {
   return g;
 }
 
-// An angular rock poking through the drift, cut like the mountains: a convex outline of four
-// planes, a lit left face and a shadowed right face split by a leaning ridge, a lumpy snow cap
-// on the top planes, the base swallowed by a snow apron. q = (p - centre) / half-size, px = one pixel
-// in q units. Returns (coverage, snow cap, left face, crease).
-vec4 gla_rock(vec2 q, float px, float seed) {
-  if (abs(q.x) > 1.3 || abs(q.y) > 1.3) return vec4(0.0);
-  float e0 = dot(q, vec2(-0.94, 0.34)) - 0.78;
-  float e1 = dot(q, vec2(-0.26, 0.97)) - 0.60 - 0.04 * seed;
-  float e2 = dot(q, vec2(0.50, 0.87)) - 0.58;
-  float e3 = dot(q, vec2(0.97, 0.26)) - 0.82;
-  float sd = max(max(e0, e1), max(e2, e3));
-  float apron = -0.40 + 0.09 * sin(q.x * 4.0 + seed * 3.0) + 0.05 * sin(q.x * 11.0 + seed) + 0.22 * q.x * q.x;
-  float cov = smoothstep(px, -px, sd) * smoothstep(apron - px, apron + px, q.y);
-  float rx = 0.08 + 0.30 * q.y + 0.10 * seed;
-  float litF = smoothstep(rx + px, rx - px, q.x);
-  float t = 0.30 + 0.08 * sin(q.x * 9.0 + seed * 5.0) + 0.05 * sin(q.x * 23.0 + seed);
-  float cap = smoothstep(-t - px, -t + px, max(e1, e2));
-  float crease = (1.0 - smoothstep(0.4 * px, 1.6 * px, abs(q.x - rx))) * (1.0 - cap);
-  crease = max(crease, (1.0 - smoothstep(0.4 * px, 1.6 * px, abs(q.y + 0.35 * q.x - 0.02))) * (1.0 - cap) * step(rx, q.x) * 0.7);
-  return vec4(cov, cap, litF, crease);
+// Is angle th between a and b (radians, a < b, span < pi)? Anti-aliased over e radians.
+float gla_arc(float th, float a, float b, float e) {
+  float da = th - a;
+  float db = b - th;
+  da -= 6.2832 * floor((da + 3.1416) / 6.2832);
+  db -= 6.2832 * floor((db + 3.1416) / 6.2832);
+  return smoothstep(-e, e, da) * smoothstep(-e, e, db);
+}
+
+// A snow-capped boulder cut in planes. q = (p - centre) / size, px = one pixel in q units. A convex
+// outline of six planes; four facets (top, key side, front, far side) meeting at a ridge point,
+// each lit by the key light; a crack; a pillow of snow on top whose rounded lip overhangs a thin shadow;
+// the foot swallowed by drifted snow and a lee drift trailing downwind (to the right).
+// Returns (rock coverage, snow cap, facet light 0..1, lee drift coverage); crest = the lee drift's lit
+// crest line.
+vec4 gla_boulder(vec2 q, float px, float seed, out float crest) {
+  // Six planes, their offsets varied per boulder.
+  float j = seed * 6.0;
+  float sd = max(max(dot(q, vec2(0.74, 0.40)) - 0.70 - 0.08 * sin(j), dot(q, vec2(0.10, 0.99)) - 0.78 + 0.06 * sin(j * 1.7)),
+                 max(dot(q, vec2(-0.62, 0.70)) - 0.72 - 0.07 * cos(j * 1.3), dot(q, vec2(-0.80, -0.20)) - 0.76));
+  sd = max(sd, max(dot(q, vec2(-0.30, -0.95)) - 0.70, dot(q, vec2(0.78, -0.45)) - 0.74 + 0.06 * cos(j)));
+  float apron = -0.42 + 0.08 * sin(q.x * 4.0 + seed * 3.0) + 0.04 * sin(q.x * 11.0 + seed) + 0.10 * q.x * q.x;
+  float foot = smoothstep(apron - px, apron + px, q.y);
+  float rock = smoothstep(px, -px, sd) * foot;
+  // Facets around the ridge point.
+  vec2 dq = q - vec2(-0.10 + 0.22 * seed, 0.28);
+  float th = atan(dq.y, dq.x);
+  float e = px / max(length(dq), 0.04);
+  float wT = gla_arc(th, 0.30, 2.35, e);
+  float wK = gla_arc(th, 2.35, 4.25, e);
+  float wF = gla_arc(th, -2.03, -0.85, e);
+  float wR = gla_arc(th, -0.85, 0.30, e);
+  float lT = smoothstep(-0.2, 0.9, dot(normalize(vec3(0.0, 1.0, 0.45)), gla_L));
+  float lK = smoothstep(-0.2, 0.9, dot(normalize(vec3(-0.9, 0.25, 0.6)), gla_L));
+  float lF = smoothstep(-0.2, 0.9, dot(normalize(vec3(0.05, -0.15, 1.0)), gla_L));
+  float lR = smoothstep(-0.2, 0.9, dot(normalize(vec3(0.9, 0.15, 0.55)), gla_L));
+  float light = (wT * lT + wK * lK + wF * lF + wR * lR) / max(wT + wK + wF + wR, 1e-3);
+  // A crack across the front and far facets.
+  float ck = abs(dot(q, vec2(0.45, 0.89)) + 0.05 - 0.10 * seed + 0.03 * sin(q.x * 14.0 + seed * 5.0));
+  light *= 1.0 - 0.55 * (1.0 - smoothstep(0.5 * px, 1.6 * px, ck)) * step(q.y, 0.15);
+  // Snow cap: a pillow standing a little proud of the rock, its lumpy lower edge overhanging a thin
+  // shadow on the rock below.
+  float capY = 0.36 + 0.08 * sin(q.x * 5.0 + seed * 4.0) + 0.04 * sin(q.x * 13.0 + seed * 9.0) - 0.16 * q.x;
+  float pil = smoothstep(px, -px, sd - 0.06 - 0.03 * sin(q.x * 9.0 + seed * 2.0)) * foot;
+  float cap = pil * smoothstep(capY - px, capY + px, q.y);
+  light *= 1.0 - 0.45 * exp(-max(capY - q.y, 0.0) / 0.07) * (1.0 - cap);
+  // Lee drift: a ramp of snow from high on the downwind side down to the snowfield.
+  float leeTop = mix(capY - 0.22, apron + 0.02, smoothstep(0.55, 2.1, q.x)) + 0.03 * sin(q.x * 6.0 + seed);
+  float lee = smoothstep(0.30, 0.60, q.x) * smoothstep(-0.22, -0.02, sd) * smoothstep(2.25, 1.9, q.x) * smoothstep(leeTop + px, leeTop - px, q.y);
+  crest = exp(-max(leeTop - q.y, 0.0) / 0.05) * lee;
+  return vec4(max(rock, cap), cap, light, lee);
+}
+
+// Distance to the segment a-b.
+float gla_seg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+// A small stone mountain hut, its gable end toward the viewer and its side wall receding to the right:
+// a deep pillow of snow on the roof overhanging the eaves, a chimney with a snow cap, a plank door, and
+// a four-paned window in the side wall that glows from inside at night. q in hut units (base at
+// y = 0), ip = half the number of pixels per hut unit (edges are linear ramps about a pixel wide, cheap
+// to compile). Returns (colour, coverage).
+vec4 gla_hut(vec2 q, float ip, vec3 lf, vec3 fill, vec3 rock, float X, float lamp) {
+  // Key light on the gable (front), the side wall and the roof.
+  vec3 hl = clamp(vec3(dot(vec3(-0.33, 0.09, 0.94), gla_L), dot(vec3(0.97, 0.10, 0.24), gla_L), dot(vec3(0.30, 0.87, 0.39), gla_L)) * 0.8 + 0.3, 0.0, 1.0) * gla_vl;
+  vec3 stone = mix(rock * 0.9 + fill * 0.05, vec3(0.30, 0.27, 0.24), X);
+  vec3 snowS = fill * mix(0.60, 0.30, X);
+  vec3 snowC = mix(snowS, lf * mix(0.42, 0.50, X) + fill * mix(0.40, 0.08, X), hl.z);
+  float ax = abs(q.x + 0.5);
+  // Gable end (wall plus triangle) and side wall.
+  float front = clamp(0.5 - min(max(ax - 0.6, abs(q.y - 0.475) - 0.475), max(q.y - 1.75 + ax * 1.33, max(ax - 0.6, 0.9 - q.y))) * ip, 0.0, 1.0);
+  float side = clamp(0.5 - max(abs(q.x - 0.85) - 0.75, abs(q.y - 0.47) - 0.47) * ip, 0.0, 1.0);
+  vec3 c = stone * mix(0.35 + 0.75 * hl.y, 0.40 + 0.80 * hl.x, front);
+  float door = clamp(0.5 - max(abs(q.x + 0.55) - 0.19, abs(q.y - 0.34) - 0.34) * ip, 0.0, 1.0);
+  c = mix(c, mix(vec3(0.05, 0.045, 0.05), vec3(0.22, 0.13, 0.07), X) * (0.5 + 0.6 * hl.x), door);
+  vec2 wq = abs(q - vec2(0.82, 0.54));
+  float win = clamp(0.5 - max(wq.x - 0.24, wq.y - 0.19) * ip, 0.0, 1.0);
+  float mull = clamp(1.0 - (min(wq.x, wq.y) - 0.03) * ip, 0.0, 1.0);
+  c = mix(c, mix(mix(fill * 0.15, vec3(0.16, 0.20, 0.26), X), vec3(1.35, 0.89, 0.43), lamp) * (1.0 - 0.7 * mull), win);
+  // Roof: a parallelogram receding from the gable apex, deep in snow that overhangs the eave, plus a
+  // thick band of snow along the gable's slopes; a shadow under the eave on the side wall.
+  float ey = q.y - 0.95 + 0.02 * (q.x - 0.1);
+  float roof = clamp(0.5 - max(max(q.y - 1.83 + 0.03 * (q.x + 0.5), -0.14 - ey), max(0.75 * (1.75 - q.y) - 0.5 - q.x, q.x - 1.72 + 0.35 * ey)) * ip, 0.0, 1.0);
+  roof = max(roof, clamp(0.5 - (abs(q.y - 1.77 + ax * 1.33) - 0.10) * ip, 0.0, 1.0) * step(ax, 0.70));
+  c = mix(c * (1.0 - 0.35 * clamp(1.0 + ey * 4.0, 0.0, 1.0) * side), snowC, roof);
+  // Chimney with a snow cap.
+  float chim = clamp(0.5 - max(abs(q.x - 0.70) - 0.11, abs(q.y - 1.80) - 0.26) * ip, 0.0, 1.0);
+  c = mix(c, mix(stone * (0.35 + 0.75 * hl.y), snowC, step(1.99, q.y)), chim);
+  float cov = max(max(front, side), max(roof, chim));
+  // Snow banked against the foot of the walls.
+  c = mix(c, mix(snowS, snowC, 0.6), clamp(0.5 - (q.y - 0.13 - 0.05 * sin(q.x * 5.0)) * ip, 0.0, 1.0));
+  return vec4(c, cov);
 }
 
 // Distant alpine choughs wheeling as a loose flock (p relative to the flock centre): at most one bird
@@ -571,6 +700,7 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
   vec3 rock = mix(u_c0 * 0.45 + u_c1 * 0.18, vec3(0.17, 0.155, 0.15) + u_c1 * 0.3, X);
   // Haze: by day the real sky just above the horizon, so distant layers melt into it.
   vec3 hz = texture2D(u_skyTex, vec2(uv.x, 0.27)).rgb;
+  vec3 tzRefl = texture2D(u_skyTex, vec2(uv.x, clamp(0.50 + (0.113 - uv.y) * 4.0, 0.0, 1.0))).rgb;
   gla_hz = 2.0 * hz * hz;
   vec3 haze = mix(mix(u_c1, u_c2, 0.5) * 0.9 + mix(u_a0, u_a2, 0.5) * 0.06, 2.0 * hz * hz * 0.92, Xf);
   // Alpenglow colour: rose at dawn, coral at dusk, strongest as the sun touches the horizon.
@@ -607,7 +737,7 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
   // Early-out: nothing but sky (and the moon) above the highest plume.
   if (uv.y > 0.63) return col;
 
-  float sq = mix(1.0, 1.55, smoothstep(1.3, 0.6, aspect));
+  float sq = mix(1.0, 1.95, smoothstep(1.3, 0.6, aspect));
   vec2 pf = sc_world(uv, 0.12); pf.x *= sq;
   vec2 pM = sc_world(uv, 0.35); pM.x *= sq;
   vec2 ph = sc_world(uv, 0.62); ph.x *= sq;
@@ -634,7 +764,24 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
     float mTop = E.x + ramp * (R.x - 0.32);
     float mCov = sc_below(pM.y, mTop);
     if (fCov > 0.0 && mCov < 1.0) col = mix(col, gla_shadeFar(pf, fTop, lit, fill, haze, glow), fCov);
+    // The nearer ridge between far range and massifs: faces leaning off its crests, lit on the key
+    // side, a lit rim, and thick air.
+    vec2 pr = sc_world(uv, 0.22); pr.x *= sq;
+    if (pr.y < 0.29 && mCov < 1.0) {
+      float rTop = gla_midEnv(pr.x);
+      float rd = max(rTop - pr.y, 0.0);
+      float rxw = pr.x - rd * (0.5 + 0.6 * sin(pr.x * 23.0));
+      float rs = (gla_midEnv(rxw + 0.002) - gla_midEnv(rxw - 0.002)) / 0.004;
+      float rl = smoothstep(-0.25, 0.25, rs * gla_lx + 0.08 * (sc_n1(pr.x * 60.0 + rd * 90.0) - 0.5));
+      rl *= mix(1.0, smoothstep(gla_shY - 0.01, gla_shY + 0.02, pr.y), gla_W);
+      vec3 rc = mix(fill * 0.34, lit * mix(0.20, 0.40, X), rl);
+      rc += lit * exp(-rd / max(0.0018, aa)) * 0.06 * gla_rim + glow * 0.5 * smoothstep(0.21, 0.27, pr.y);
+      col = mix(col, mix(rc, haze, mix(0.36, 0.30, X) + 0.35 * smoothstep(0.25, 0.20, pr.y)), sc_below(pr.y, rTop));
+    }
     if (mCov > 0.0) col = mix(col, gla_shadeMassif(pM, mTop, E.y + ramp * R.y * 5.2, E.x, lit, fill, rock, haze, glow), mCov);
+    // A bivouac hut on a spur of the right massif: by night one tiny warm window high on the face.
+    vec2 bv = (pM - vec2(0.693, 0.318)) * u_res.y;
+    col += vec3(1.0, 0.72, 0.42) * (smoothstep(1.6, 0.4, length(bv)) * 0.9 + exp(-length(bv) / 5.0) * 0.06) * sc_lights() * mCov;
     // Sunrise / sunset: the air just above the sunlit summits glows with the alpenglow.
     col += glow * 0.30 * exp(-max(pM.y - mTop, 0.0) / 0.035) * (1.0 - mCov) * smoothstep(0.26, 0.46, mTop);
 
@@ -738,10 +885,38 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
     }
     // Trees: near-black needles at night, deep spruce green by day, a lit key-side edge.
     float tr = step(0.0005, ph.y - hTop);
-    vec3 tc = mix(rock * 0.42, vec3(0.045, 0.080, 0.070), X) + lh * mix(0.075, 0.05, X) * smoothstep(0.25, 0.95, -pn.y * gla_lx);
+    float tks = smoothstep(0.25, 0.95, -pn.y * gla_lx);
+    vec3 tc = mix(rock * 0.42, vec3(0.045, 0.080, 0.070), X) + lh * mix(0.075, 0.05, X) * tks;
+    // Snow lying on the drooping tiers (bands that sag toward the tips), brighter on the key side;
+    // below a few pixels per tier it settles into an even frosting.
+    float tpx = 300.0 / u_res.y;
+    float tsn = mix(0.22, smoothstep(0.55 - tpx, 0.55 + tpx, fract((ph.y - hTop) * 230.0 + 1.5 * abs(pn.y))) * (1.0 - smoothstep(0.88, 0.98, fract((ph.y - hTop) * 230.0 + 1.5 * abs(pn.y)))), smoothstep(0.45, 0.22, tpx));
+    tc = mix(tc, mix(fill * mix(0.42, 0.34, X), lh * 0.34 + fill * mix(0.30, 0.10, X), 0.3 + 0.7 * tks), tsn * 0.85);
     hc = mix(hc, tc, tr);
     hc = mix(hc, haze, 0.16);
     col = mix(col, hc, hCov);
+  }
+
+  // ---- a stone hut on the left moraine: a lit window at night, smoke curling from the chimney and
+  // leaning downwind, a warm spill of window light on the snow and a blue shadow away from the key.
+  vec2 hu = (ph - vec2(-0.605, gla_hills(-0.605) - 0.005)) / 0.019;
+  if (hu.x > -2.5 && hu.x < 7.0 && hu.y > -1.2 && hu.y < 9.0 && gCov < 1.0) {
+    float lamp = sc_lights();
+    vec3 warm = vec3(1.0, 0.62, 0.30);
+    vec2 hs = (hu - vec2(0.6 + 1.5 * gla_lx, -0.12)) / vec2(1.9, 0.28);
+    col = mix(col, fill * mix(0.40, 0.27, X), 0.32 * exp(-dot(hs, hs)) * hCov);
+    vec2 ws = (hu - vec2(1.3, -0.18)) / vec2(1.4, 0.32);
+    col += warm * 0.10 * exp(-dot(ws, ws)) * lamp * hCov;
+    // Smoke: rising from the chimney, widening and leaning downwind, torn into slow puffs.
+    float sh = max(hu.y - 2.05, 0.0);
+    float xc = 0.70 + 0.09 * sh * sh + 0.12 * sin(sh * 0.9 - t * 0.15);
+    float ssd = (hu.x - xc) / (0.12 + 0.20 * sh);
+    float sn = vnoise(vec2((hu.x - xc) * 1.4 / (0.6 + 0.2 * sh), sh - t * 0.20));
+    float smoke = exp(-ssd * ssd) * smoothstep(0.0, 0.35, sh) * exp(-sh / 2.6) * (0.35 + 0.85 * sn);
+    col = mix(col, mix(haze * 0.9 + lit * 0.32, vec3(0.86, 0.87, 0.90), X), clamp(smoke, 0.0, 1.0) * 0.55);
+    vec4 hut = gla_hut(hu, 0.019 * 0.6 * u_res.y, lit * valleyLit, fill, rock, X, lamp);
+    col = mix(col, mix(hut.rgb, haze, 0.12), hut.a);
+    col += warm * 0.06 * exp(-length(hu - vec2(0.82, 0.54)) / 0.45) * lamp * (1.0 - 0.5 * hut.a);
   }
 
   // ---- foreground: snow drifts with lit crests
@@ -772,6 +947,72 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
     float sl = (sR - top) / 0.05;
     col = mix(col, gla_shadeDrift(pg, k, top, sl, lit, fill, haze, sheen, calm), cf);
 
+    // Sastrugi on the near drifts: wind-carved ridges laid out on the ground plane, so they shrink and
+    // crowd toward the distance (fading before a row gets under a few pixels). Each is a shallow
+    // crescent with a crisp lit crest and a soft blue lee shadow on its near side; rows are staggered
+    // and some cells stay smooth.
+    if (k > 0.5) {
+      float zz = 1.0 / (0.235 - pg.y);
+      vec2 sg = vec2(pg.x * zz * 1.7, zz * 3.2);
+      float srow = floor(sg.y);
+      sg.x += 0.5 * mod(srow, 2.0) + k * 3.7;
+      vec2 scell = vec2(floor(sg.x), srow);
+      vec2 sfr = sg - scell;
+      vec2 sh2 = hash22(scell + k * 11.0);
+      float sh3 = fract(sh2.x * 7.31 + sh2.y * 3.1);
+      float ax = (sfr.x - 0.30 - 0.4 * sh2.y) / (0.13 + 0.26 * sh3);
+      // Each ridge its own: a crescent, a shallow S or a nearly straight crest, tilted a little.
+      float dyc = sfr.y - (0.62 + (sh2.y - 0.5) * 0.24 * ax - (0.10 + 0.38 * sh2.x) * ax * ax + (sh3 - 0.5) * 0.30 * ax * ax * ax);
+      float pxc = 3.2 * zz * zz / u_res.y;
+      float sm = smoothstep(1.0, 0.40, abs(ax)) * step(0.42, sh2.x) * smoothstep(0.32, 0.12, pxc) * smoothstep(0.004, 0.012, top - pg.y);
+      float scr = (1.0 - smoothstep(0.5 * pxc, 1.5 * pxc, abs(dyc))) * sm * (0.45 + 0.55 * smoothstep(0.9, -0.9, ax * gla_lx));
+      float slee = smoothstep(0.0, -0.03, dyc) * smoothstep(-0.30 * (1.0 - abs(ax)), -0.02, dyc) * sm;
+      col = mix(col, col * 0.78 + shd * 0.14, slee * 0.6);
+      col += lf * mix(0.09, 0.12, X) * scr * valleyLit;
+    }
+
+    // A frozen tarn in the hollow behind the middle drift: wind-polished black ice that mirrors the sky
+    // (stars and all at night) and the bright snow bank along its far shore, dusted with streaks of
+    // wind-blown snow and crossed by pale pressure cracks.
+    float iceM = 0.0;
+    vec2 tz = (pg - vec2(0.25, 0.096)) / vec2(0.20, 0.017);
+    if (k < 0.5 && abs(tz.x) < 1.2 && abs(tz.y) < 1.3) {
+      float tl = length(tz);
+      // An irregular shore: the radius wobbles with the direction around the centre.
+      vec2 tn = tz / max(tl, 1e-3);
+      float rr = tl * (1.0 + 0.07 * (tn.x * tn.y * 2.0) + 0.05 * tn.y * (4.0 * tn.x * tn.x - 1.0) + 0.04 * tn.x);
+      float pxr = aa * length(vec2(tz.x / 0.20, tz.y / 0.017)) / max(tl, 1e-3);
+      float ice = smoothstep(1.0 + pxr * 0.7, 1.0 - pxr * 0.7, rr);
+      // The snow bank's edge along the near shore catches the light.
+      float nearS = smoothstep(0.1, -0.7, tz.y);
+      col += lf * 0.06 * nearS * exp(-max(rr - 1.0, 0.0) / 0.05) * (1.0 - ice);
+      // Nearer ice mirrors higher sky (darker at night, bluer by day), with a scatter of reflected
+      // stars at night.
+      float fres = mix(0.50, 0.30, X) + 0.30 * smoothstep(-1.0, 1.0, tz.y);
+      vec3 iceC = mix(mix(u_c0 * 0.5 + fill * 0.10, vec3(0.10, 0.17, 0.24), X), 2.0 * tzRefl * tzRefl, fres);
+      vec2 sgc = pg * 95.0;
+      vec2 sid = floor(sgc);
+      float shs = hash21(sid + 3.1);
+      vec2 sdp = (fract(sgc) - 0.2 - 0.6 * hash22(sid)) / 95.0 * u_res.y;
+      iceC += moonTint * smoothstep(1.2, 0.2, length(sdp)) * step(0.90, shs) * (shs - 0.88) * 6.0 * nv * li;
+      // The far bank's reflection: a band of snow-light just inside the far shore; a thin shadow under
+      // the overhanging snow of the near shore.
+      iceC = mix(iceC, col * 0.75, smoothstep(0.35, 0.95, tz.y) * smoothstep(0.7, 0.97, rr) * 0.8);
+      iceC *= 1.0 - 0.40 * nearS * smoothstep(0.86, 0.99, rr);
+      // Pressure cracks: three long straight fractures (thin in perspective), broken along their length.
+      vec3 cd3 = abs(vec3(dot(tz, vec2(0.30, 0.95)) + 0.30, dot(tz, vec2(-0.45, 0.89)) - 0.05, dot(tz, vec2(0.12, 0.99)) - 0.42));
+      vec3 cp3 = aa * vec3(length(vec2(0.30 / 0.20, 0.95 / 0.017)), length(vec2(0.45 / 0.20, 0.89 / 0.017)), length(vec2(0.12 / 0.20, 0.99 / 0.017)));
+      vec3 cm3 = (1.0 - smoothstep(0.4 * cp3, 1.3 * cp3, cd3)) * smoothstep(0.30, 0.45, vec3(sc_n1(tz.x * 3.1 + 1.0), sc_n1(tz.x * 2.7 + 8.0), sc_n1(tz.x * 3.5 + 4.0)));
+      float cr = max(max(cm3.x, cm3.y), cm3.z);
+      iceC = mix(iceC, iceC * 1.5 + lf * 0.06 + fill * 0.05, cr * 0.55);
+      // Wind-blown snow lying in long streaks, thickest near the shore.
+      float sn = vnoise(vec2(tz.x * 2.6 + 3.0, tz.y * 3.0 - tz.x * 1.2)) + 0.55 * rr * rr * rr - 0.18;
+      float dust = smoothstep(0.52, 0.72, sn);
+      iceM = ice * (1.0 - dust);
+      col = mix(col, iceC, iceM);
+      col = mix(col, col * 0.86 + fill * 0.04, ice * dust * (1.0 - dust) * 2.0);
+    }
+
     // A line of bootprints wandering down the middle drift from the tent: small dimples, shaded on
     // their upper wall, with a lit lower lip.
     if (pg.x > -0.415 && pg.x < -0.20 && pg.y < s1 && pg.y > s2) {
@@ -799,24 +1040,46 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
       col = mix(col, shd, 0.25 * (1.0 - smoothstep(gw, gw + aa, gdx)) * smoothstep(0.003, 0.010, dS) * smoothstep(0.075, 0.05, dS));
     }
 
-    // Angular rocks poking through the snow on the left, each casting a soft blue shadow down and
-    // away from the key light.
-    if (pg.x < -0.40 && pg.y < 0.17) {
-      vec2 sa = (pg - vec2(-0.72 + 0.06 * gla_lx, 0.066)) / vec2(0.10, 0.018);
-      vec2 sb2 = (pg - vec2(-0.53 + 0.035 * gla_lx, 0.060)) / vec2(0.055, 0.011);
-      col = mix(col, shd, 0.36 * (exp(-dot(sa, sa)) + exp(-dot(sb2, sb2))) * gCov);
-      float big = step(pg.x, -0.60);
-      vec2 bc = mix(vec2(-0.530, 0.072), vec2(-0.720, 0.086), big);
-      vec2 br = mix(vec2(0.032, 0.026), vec2(0.060, 0.046), big);
-      vec4 bo = gla_rock((pg - bc) / br, aa / br.y, big);
-      if (bo.x > 0.0) {
-        float lfc = mix(1.0 - bo.z, bo.z, 0.5 + 0.5 * gla_lx);
-        vec3 grey = mix(rock, vec3(sc_luma(rock)), 0.5);
-        vec3 rc = mix(grey * 0.55 + fill * mix(0.22, 0.10, X), grey * 1.05 + lf * 0.08, lfc);
-        rc = mix(rc, rock * 0.30 + fill * 0.08, bo.w * 0.7);
-        vec3 capc = mix(fill * mix(0.62, 0.32, X), lf * mix(0.40, 0.46, X) + fill * mix(0.40, 0.06, X), lfc);
-        col = mix(col, mix(rc, capc, bo.y), bo.x);
-      }
+    // Two snow-capped boulders on the left, and a big one framing the left edge of the screen on wide
+    // screens and phones (where it does not crowd the others); each pixel belongs to one boulder, by x.
+    float bL = -0.5 * aspect;
+    bool bOn0 = aspect > 1.72 || aspect < 1.2;
+    if (pg.x < max(-0.36, bL + 0.36) && pg.y < 0.16) {
+      // Soft blue shadows cast down and away from the key light.
+      vec2 bs0 = (pg - vec2(bL + 0.045 + 0.075 * (0.9 * gla_lx + 0.3), 0.022 - 0.030)) / vec2(0.10, 0.020);
+      vec2 bs1 = (pg - vec2(-0.60 + 0.042 * (0.9 * gla_lx + 0.3), 0.070 - 0.017)) / vec2(0.055, 0.011);
+      vec2 bs2 = (pg - vec2(-0.488 + 0.018 * (0.9 * gla_lx + 0.3), 0.052 - 0.007)) / vec2(0.024, 0.005);
+      col = mix(col, shd, 0.36 * min(exp(-dot(bs0, bs0)) * (bOn0 ? 1.0 : 0.0) + exp(-dot(bs1, bs1)) + exp(-dot(bs2, bs2)), 1.0) * gCov);
+      float bi = (bOn0 && pg.x < bL + 0.235) ? 0.0 : (pg.x < -0.523 ? 1.0 : 2.0);
+      vec3 bb = bi < 0.5 ? vec3(bL + 0.045, 0.022, 0.075) : (bi < 1.5 ? vec3(-0.60, 0.070, 0.042) : vec3(-0.488, 0.052, 0.018));
+      vec2 bq = (pg - bb.xy) / bb.z;
+      float lcr;
+      vec4 bo = gla_boulder(bq, aa / bb.z, bi * 0.31 + 0.2, lcr);
+      vec3 snowB = col;
+      vec3 grey = mix(rock, vec3(sc_luma(rock)), 0.5);
+      vec3 rc = mix(grey * 0.38 + fill * mix(0.20, 0.10, X), grey * 1.35 + lf * mix(0.16, 0.12, X), bo.z * valleyLit);
+      // Map lichen on the sunlit rock by day.
+      float lich = smoothstep(0.68, 0.74, vnoise(bq * 9.0 + bi * 5.0)) * X * (1.0 - bo.y);
+      rc = mix(rc, rc * vec3(1.35, 1.15, 0.65), lich * 0.45);
+      vec3 capc = mix(fill * mix(0.60, 0.30, X), lf * mix(0.42, 0.50, X) + fill * mix(0.40, 0.08, X), bo.z);
+      col = mix(col, mix(rc, capc, bo.y), bo.x);
+      col = mix(col, snowB, bo.w * (1.0 - bo.y));
+      col += lf * 0.07 * lcr * (1.0 - bo.y);
+    }
+
+    // A hare's tracks hopping across the front drift toward the spruces: groups of four prints (the
+    // long hind feet side by side ahead of the two front feet, one behind the other), laid out on the
+    // ground plane so the groups shrink and close up with distance.
+    if (k > 1.5 && pg.x > 0.17 && pg.x < 0.66 && pg.y < 0.07) {
+      float hz = 1.0 / (0.235 - pg.y);
+      float hX = pg.x * hz;
+      float gX = 0.95 + floor((hX - 0.95) / 0.17 + 0.5) * 0.17;
+      vec2 lq = vec2(hX - gX, (hz - 4.35 - (gX - 0.95) * 0.50 - 0.07 * sin(gX * 2.7)) * 0.42);
+      float pq = min(min(length((lq - vec2(0.045, 0.026)) / vec2(0.032, 0.018)), length((lq - vec2(0.045, -0.026)) / vec2(0.032, 0.018))),
+                     min(length((lq - vec2(-0.040, 0.004)) / vec2(0.015, 0.016)), length((lq - vec2(-0.078, -0.008)) / vec2(0.015, 0.016))));
+      float pe = hz * hz * 0.42 / u_res.y / 0.017;
+      float hp = (1.0 - smoothstep(1.0 - pe, 1.0 + pe, pq)) * step(0.95, hX) * step(hX, 3.4);
+      col = mix(col, fill * mix(0.16, 0.26, X), hp * 0.55);
     }
 
     // Tufts of dry grass along the lit crest of the middle drift on the left (straw-coloured by day).
@@ -838,7 +1101,7 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
       vec2 gd = (fract(gcell) - go) / vec2(120.0, 150.0) * u_res.y;
       float gl = smoothstep(1.1, 0.0, length(gd)) + smoothstep(2.6, 0.0, length(gd)) * 0.12;
       float tw = pow(0.5 + 0.5 * sin(t * (0.5 + 1.1 * hash21(gid + 3.3)) + gh * 60.0 + u_mouse.x * 9.0), 4.0);
-      col += mix(moonTint, sunC * 1.2 * valleyLit, W) * gl * (0.08 + 1.1 * tw) * (0.7 + 0.4 * u_energy) * mix(crest, 0.6, X) * smoothstep(0.003, 0.01, d) * gCov;
+      col += mix(moonTint, sunC * 1.2 * valleyLit, W) * gl * (0.08 + 1.1 * tw) * (0.7 + 0.4 * u_energy) * mix(crest, 0.6, X) * smoothstep(0.003, 0.01, d) * gCov * (1.0 - iceM);
     }
   }
 
@@ -878,6 +1141,13 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
     // Snow piled along the base of the walls.
     tc = mix(tc, fill * mix(0.26, 0.34, X) + lf * 0.12, (1.0 - smoothstep(0.0, 0.0025, tq.y)) * (1.0 - door));
     col = mix(col, tc, cov);
+    // A pair of skis and two poles planted upright beside the tent.
+    float px1 = 1.0 / u_res.y;
+    float skC = smoothstep(px1 * 0.8, -px1 * 0.8, min(gla_seg(tq, vec2(0.0410, -0.0005), vec2(0.0396, 0.0215)), gla_seg(tq, vec2(0.0436, -0.0005), vec2(0.0452, 0.0212))) - 0.00055);
+    float plC = smoothstep(px1 * 0.8, -px1 * 0.8, min(gla_seg(tq, vec2(0.0490, -0.0005), vec2(0.0512, 0.0178)), gla_seg(tq, vec2(0.0522, -0.0005), vec2(0.0530, 0.0182))) - 0.00028);
+    vec3 night = rock * 0.30 + lf * 0.04;
+    col = mix(col, mix(night, vec3(0.62, 0.13, 0.08) * (lf * 0.5 + fill * 0.12) * 1.4, X), skC);
+    col = mix(col, mix(night, vec3(0.10, 0.10, 0.12), X), plC * 0.9);
   }
 
   // Dawn mist pooled over the moraines.
@@ -890,7 +1160,8 @@ vec3 scene_glacier(vec2 uv, vec3 sky) {
   // ---- snow-laden spruce cluster at the right edge
   float edge = 0.5 * aspect;
   float scl = clamp(aspect / 1.78, 0.55, 1.0);
-  if (pg.x > edge - 0.48 * scl && uv.y < 0.54) {
+  // (On narrow screens the block reaches further left, so the long low-sun shadows are not cut.)
+  if (pg.x > edge - 0.48 * scl - 0.45 * (1.0 - scl) && uv.y < 0.54) {
     vec3 needles = mix(rock * 0.32 + u_c2 * 0.05, vec3(0.040, 0.075, 0.065) + u_c2 * 0.1, X);
     for (int i = 0; i < 5; i++) {
       float fi = float(i);

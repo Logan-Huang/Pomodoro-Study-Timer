@@ -1,8 +1,13 @@
 // Scene: Alpine lake (theme: aurora). Northern lights over a snowy alpine lake, lit for the time of day.
 // Layers far -> near: a snow massif in two ranks (a taller range deep in haze behind a crisp front
-// range), forested range (avalanche chutes, a slender waterfall) with valley fog, shore pines + log
-// cabin with a jetty and a canoe, the lake (a pair of loons with their wake, rising-fish rings, wind
-// lanes, mist), framing granite + spruces at the corners (grass tufts in the snow), hawks by day.
+// range; the front faces carry rock ribs and buttresses split by snow couloirs, strata with snow
+// ledges, a hanging glacier on each of the two highest peaks, spindrift streaming off their summits
+// and a refuge hut on a shoulder), forested range (avalanche chutes, a slender waterfall) with valley
+// fog, the far shore (varied trees with snow on their tiers, golden larches, snags, boulders, reeds,
+// a fallen spruce, a moose; the log cabin with a woodpile, a sauna hut, a door lantern, and a snowy
+// dock with a canoe), the lake (loons with their wake, rising-fish rings, wind lanes, mist, pancake
+// ice), framing granite + spruces at the corners (needle fringes, grass tufts, fox tracks in the
+// snow, an owl), hawks by day. On narrow screens the massif stands taller (alp_hm).
 // The foreground frame is drawn from ONE call site in scene_alpine (it is the largest function).
 // Time of day: alp_setLight() derives the shared lighting ONCE per pixel (sun colour, sky fill, which
 // side the light comes from, the sun's shadow line: lit summits over a shadowed valley at golden hour,
@@ -29,6 +34,7 @@ float alp_lx;    // key light side: -1 = from the left .. +1 = from the right
 float alp_shY;   // the sun's shadow line (world y): direct sun only above it
 float alp_fill;  // a high sun softens the shadows
 float alp_mist;  // extra valley mist around dawn
+float alp_hm;    // the massif's height stretch: 1 on landscape screens, taller on narrow ones
 float alp_on;    // cabin lights
 vec3 alp_K;      // direct sunlight: colour * intensity
 vec3 alp_A;      // sky fill light
@@ -44,6 +50,8 @@ void alp_setLight() {
   alp_fill = 0.2 * smoothstep(0.35, 0.95, e);
   alp_mist = u_dawn * smoothstep(-0.4, -0.1, e) * (1.0 - smoothstep(0.1, 0.45, e));
   alp_on = sc_lights();
+  // Phones show only the low middle of the range, so there the whole massif stands taller.
+  alp_hm = 1.0 + 0.8 * (1.0 - smoothstep(0.6, 1.2, sc_aspect()));
   // Sun: white by day, gold at golden hour, rose as it touches the horizon (pinker at dawn).
   vec3 kg = mix(vec3(1.0, 0.32, 0.38), vec3(1.0, 0.50, 0.22), smoothstep(-0.06, 0.12, e));
   kg = mix(kg, vec3(1.0, 0.48, 0.70), u_dawn * 0.4);
@@ -186,35 +194,68 @@ vec2 alp_crag(float x) {
 // Layer 1: the far massif. Every pixel is shaded as part of one peak's face (see alp_pk): a lit and a
 // shaded side split by the peak's leaning ridge line, spurs radiating from the summit (each with a lit
 // and a shaded flank), the light following the crest's own slope just under it, aerial haze thickening
-// toward the valley, and a thin rim of light on the crest. The back rank is the same idea, simpler and
-// deep in haze.
+// toward the valley, and a thin rim of light on the crest. Rock and snow structure on the faces, a
+// hanging glacier and spindrift on the two highest peaks, a refuge hut (see below). The back rank is
+// the same idea, simpler and deep in haze.
 // sL: the sky's light over this spot (the real sky, so the aurora's colour and movement light the snow).
-vec3 alp_far(vec2 uv, vec3 col, vec3 sL, vec3 hz, float br) {
+// full = 0 for the lake's mirror image: the finest details (snow ledges, glacier, spindrift) are skipped.
+vec3 alp_far(vec2 uv, vec3 col, vec3 sL, vec3 hz, float br, float full) {
   vec2 p = sc_world(uv, 0.12);
   // Conservative bound: the summits behind the timer stay below 0.21, the tallest reach 0.33.
-  if (p.y > alp_L + 0.21 + 0.12 * smoothstep(0.26, 0.4, abs(p.x))) return col;
+  if (p.y > alp_L + (0.21 + 0.12 * smoothstep(0.26, 0.4, abs(p.x))) * alp_hm) return col;
   vec2 pb = sc_world(uv, 0.05);
   float x = p.x;
-  float Hs = p.y - alp_L;
-  float Hb = pb.y - alp_L;
+  // Heights are designed for landscape screens; narrow screens stretch them by alp_hm.
+  float Hs = (p.y - alp_L) / alp_hm;
+  float Hb = (pb.y - alp_L) / alp_hm;
   vec4 K;
   vec4 KB;
   float EB;
   vec2 E = alp_env(x, pb.x, Hs, Hb, K, EB, KB);
   vec2 C = alp_crag(x);
   float amp = 0.3 + 2.6 * E.x;
-  float hC = alp_L + E.x + C.x * amp;
-  float hB = alp_L + EB + (sc_n1(pb.x * 13.0 + 5.0) - 0.5) * 0.016 + (sc_n1(pb.x * 41.0) - 0.5) * 0.005;
+  float hC = alp_L + (E.x + C.x * amp) * alp_hm;
+  float hB = alp_L + (EB + (sc_n1(pb.x * 13.0 + 5.0) - 0.5) * 0.016 + (sc_n1(pb.x * 41.0) - 0.5) * 0.005) * alp_hm;
   float cov = sc_below(p.y, hC);
   float covB = sc_below(pb.y, hB);
-  if (cov + covB <= 0.0) return col;
   float pix = 1.0 / u_res.y;
-  float lxa = abs(alp_lx);
-  // The sun's shadow line, a little ragged so it reads as terrain rather than a ruler line.
-  float yS = p.y + (sc_n1(x * 5.0 + 3.0) - 0.5) * 0.03 + (sc_n1(x * 31.0) - 0.5) * 0.012;
+  float pixH = pix / alp_hm;
   // Night: snow lit by the sky overhead, cool palette shadows.
   vec3 shdN = mix(u_c1, u_c2, 0.5) * 0.42 + sL * 0.10;
   vec3 litN = (vec3(0.50, 0.55, 0.70) * 0.20 + sL * 0.9) * br;
+  // Spindrift: a banner of blown snow streaming east off each of the two highest summits, combed
+  // into streaks that run with the wind (summits measured from the design: world x, height).
+  float pl = 0.0;
+  vec3 plC = vec3(0.0);
+  if (full > 0.5) {
+    vec2 S = x < 0.0 ? vec2(-0.604, 0.268) : vec2(0.628, 0.249);
+    float dx = x - S.x + 0.003;
+    float dy = Hs - S.y;
+    if (dx > 0.0 && dx < 0.17 && abs(dy) < 0.045) {
+      float yc = -0.002 + 0.1 * dx - 0.4 * dx * dx;
+      float w = 0.003 + 0.11 * dx;
+      float k = (dy - yc) / w;
+      float str = vnoise(vec2(dx * 30.0 - u_time * 0.45, k * 1.6 + dx * 6.0));
+      pl = exp(-k * k) * exp(-dx / 0.06) * smoothstep(0.004, 0.022, dx) * (1.0 - smoothstep(0.1, 0.165, dx)) * (0.25 + 0.75 * smoothstep(0.2, 0.75, str)) * 0.7;
+      plC = mix(litN * 0.85, alp_lit(vec3(0.96, 0.97, 1.0), 0.85, 0.9, p.y + 0.01), alp_dm);
+    }
+    // A mountain refuge perched on the big peak's eastern shoulder: a speck of a hut on the skyline,
+    // its window lit at night.
+    float rx = x + 0.47;
+    if (abs(rx) < 0.004) {
+      float ry = p.y - hC;
+      float hut = (1.0 - smoothstep(0.0026 - pix * 0.7, 0.0026 + pix * 0.7, abs(rx))) * smoothstep(-0.003, -0.0015, ry) * (1.0 - smoothstep(-pix, pix, ry - 0.0021 - 0.0012 * (1.0 - abs(rx) / 0.0026)));
+      float win = smoothstep(1.6 * pix, 0.6 * pix, length(vec2(rx - 0.0009, ry - 0.001)));
+      vec3 hutC = mix(u_c0 * 0.08, alp_lit(vec3(0.2, 0.17, 0.15), 0.6, 0.5, p.y), alp_dm) + vec3(1.0, 0.62, 0.3) * 1.6 * win * alp_on * br;
+      float pl2 = hut + pl * (1.0 - hut);
+      plC = (hutC * hut + plC * pl * (1.0 - hut)) / max(pl2, 0.0001);
+      pl = pl2;
+    }
+  }
+  if (cov + covB <= 0.0) return mix(col, plC, pl);
+  float lxa = abs(alp_lx);
+  // The sun's shadow line, a little ragged so it reads as terrain rather than a ruler line.
+  float yS = p.y + (sc_n1(x * 5.0 + 3.0) - 0.5) * 0.03 + (sc_n1(x * 31.0) - 0.5) * 0.012;
 
   // Back rank: two faces either side of each ridge line, melting into the haze.
   if (covB > 0.0 && cov < 1.0) {
@@ -224,10 +265,10 @@ vec3 alp_far(vec2 uv, vec3 col, vec3 sL, vec3 hz, float br) {
     c = mix(c, hz, 0.45 + 0.4 * exp(-Hb / 0.07));
     col = mix(col, c, covB);
   }
-  if (cov <= 0.0) return col;
+  if (cov <= 0.0) return mix(col, plC, pl);
 
   // Front rank. Main faces either side of the owning peak's leaning, wandering ridge line.
-  float D = max(hC - p.y, 0.0);
+  float D = max(hC - p.y, 0.0) / alp_hm;
   float Dp = max(K.y - Hs, 0.0);
   float hk = hash11(K.x * 7.7 + 2.0);
   // Each mountain catches the low sun down to its own height (the shadows of different ridges).
@@ -260,6 +301,77 @@ vec3 alp_far(vec2 uv, vec3 col, vec3 sL, vec3 hz, float br) {
   nn = mix(nn, nc, 0.8 * (1.0 - smoothstep(0.0, 0.012, D)));
   float lit = mix(0.8, 0.5 + 0.5 * nn * alp_lx, lxa);
 
+  // Rock and snow structure. Rock shows as ribs down each spur wedge, at a fixed place in the wedge
+  // (the snow spurs' split follows the light; rock must not), with angular edges of their own. A
+  // steep flank (height / width of its peak) is mostly rock right up to the summit: wide buttresses
+  // split by snow couloirs. A gentle flank is snow with a few narrow ribs that surface lower down,
+  // pinch out under the snow and surface again (a chain of outcrops). The rock is bedded: tilted
+  // strata (each peak its own dip) hold lens-shaped snow ledges and tint each band a little.
+  float dip = (hk - 0.5) * 0.7;
+  float sC = (Hs + dip * (x - K.x)) * 62.0 + sc_n1(x * 9.0 + hk * 20.0) * 0.9;
+  float bi = floor(sC);
+  float bf = sC - bi;
+  float bh = hash11(bi * 3.7 + hk * 11.0);
+  // (Blended across the ridge line over a few pixels: the rib widths change with it, and a
+  // sub-pixel switch would stair-step the rock edge along the ridge.)
+  float rf = smoothstep(1.5, 2.6, K.y / mix(K.z, K.w, 0.5 + 0.5 * clamp(a / (0.008 + 6.0 * pix), -1.0, 1.0)));
+  float hr = fract(hc * 31.7);
+  float dR = fr - 0.5 - 0.3 * (hr - 0.5);
+  float r0 = mix(0.008 + 0.07 * hr, 0.002 + 0.012 * hr, rf);
+  float sd = step(0.0, dR);
+  float jag = alp_l1d(Dp * (90.0 - 6.0 * sd) + cell * 3.1 + sd * 40.0).x;
+  float zq = Dp * 22.0 + hr * 3.0 + jag * 0.3;
+  float zf = zq - floor(zq);
+  float bur = step(0.45, fract(sin(floor(zq) * 5.3 + cell * 1.7 + hk) * 437.5)) * (1.0 - rf);
+  float rw = mix(0.05 + 0.15 * hr, 0.3 + 0.12 * hr, rf) * smoothstep(r0, r0 + 0.06, Dp) * (0.35 + 1.1 * jag) * mix(1.0, abs(2.0 * zf - 1.0) * 1.45 - 0.45, bur);
+  float ex = 1.0 - smoothstep(rw - fa, rw + fa, abs(dR));
+  if (full > 0.5 && ex > 0.0) {
+    // Snow ledges on the rock: lens-shaped streaks lying along the strata, tapering at both ends
+    // (not in the lake's rippled mirror image).
+    float cliffH = 0.3 + 0.45 * bh;
+    float saa = 62.0 * pixH * (1.2 + abs(dip) * 2.0);
+    float sx = (x - K.x) * (20.0 + 34.0 * bh) + bi * 0.37;
+    float si = floor(sx);
+    float sh = hash11(si * 7.1 + bi * 3.3 + hk * 5.0);
+    float lensT = (0.05 + 0.2 * sh * sh) * sin(3.1416 * (sx - si));
+    ex *= 1.0 - step(0.45, sh) * (smoothstep(cliffH - saa, cliffH + saa, bf) - smoothstep(cliffH + lensT - saa, cliffH + lensT + saa, bf));
+  }
+  // A hanging glacier in a hollow on the broad flank of each of the two highest peaks: bluer than the
+  // snow, crevasses bowing down-glacier, an ice cliff (seracs) at its snout casting a thin shadow on
+  // the slope below. It tints the face's own lit colour, so it takes every light the snow does.
+  float gs = K.z > K.w ? -1.0 : 1.0;
+  vec2 gq = vec2((a - gs * 0.05) / 0.038, (Dp - 0.08) / 0.03);
+  vec3 ice = vec3(1.0);
+  if (full > 0.5 && K.y > 0.24 && abs(gq.x) < 1.3 && gq.y > -1.6 && gq.y < 1.4) {
+    float gpx = pixH / 0.03;
+    float gw = 1.0 - 0.25 * (gq.y + 1.0) + 0.12 * (alp_l1d(gq.y * 3.0 + hk * 9.0).x - 0.5);
+    float snout = 0.9 + 0.12 * (alp_l1d(gq.x * 9.0 + 4.0).x - 0.5) + 0.1 * gq.x * gq.x;
+    float side = 1.0 - smoothstep(gw - gpx * 1.4, gw + gpx * 1.4, abs(gq.x));
+    float gl = side * (1.0 - smoothstep(snout - gpx, snout + gpx, gq.y));
+    // Crevasses: blue cracks in staggered rows, each a thin lens of its own length, fading out under
+    // the snow up high.
+    float cv = (gq.y - 0.3 * gq.x * gq.x) * 3.6 + 0.6;
+    float ci = floor(cv);
+    float cxx = gq.x * 1.5 + fract(ci * 0.618 + hk) * 3.0;
+    float ch = hash11(floor(cxx) * 3.1 + ci * 7.7);
+    float cl = 0.09 * sin(3.1416 * clamp((fract(cxx) - 0.1 * ch) / (0.55 + 0.4 * ch), 0.0, 1.0)) * step(0.25, ch);
+    float cy = cv - ci - 0.5 - 0.3 * (fract(ch * 13.0) - 0.5) - 0.08 * sin(gq.x * 7.0 + ci);
+    float crev = (1.0 - smoothstep(cl, cl + 4.7 * gpx, abs(cy))) * step(0.005, cl) * smoothstep(-1.0, -0.3, gq.y) * step(gq.y, snout - 0.35);
+    // The seracs: a band of ice cliff at the snout, its upper edge broken into blocks.
+    float sb = snout - 0.26 - 0.2 * alp_l1d(gq.x * 9.0 + 7.0).x;
+    float serac = gl * smoothstep(sb - gpx, sb + gpx, gq.y);
+    float shadow = side * smoothstep(snout - gpx, snout + gpx, gq.y) * (1.0 - smoothstep(snout + 0.1, snout + 0.3, gq.y));
+    ex *= 1.0 - gl;
+    ice = mix(vec3(1.0), vec3(0.85, 0.94, 1.04), gl);
+    ice = mix(ice, vec3(0.64, 0.82, 0.97) * (0.8 + 0.22 * hash11(floor(gq.x * 9.0 + 0.4 * gq.y) + hk)), serac);
+    ice = mix(ice, vec3(0.32, 0.52, 0.72), crev * gl);
+    ice *= 1.0 - 0.3 * shadow;
+  }
+  // Each rib has a face turned left and one turned right, split along its crest.
+  float rs = clamp(dR / fa, -1.0, 1.0);
+  float rockN = mix(n, rs, 0.7);
+  float litR = mix(0.8, 0.5 + 0.5 * rockN * alp_lx, lxa);
+
   // Rocky ground at the foot of the range.
   float rn = sc_n1(x * 40.0);
   float rock = 1.0 - smoothstep(0.015, 0.045, Hs + (rn - 0.5) * 0.03);
@@ -274,6 +386,11 @@ vec3 alp_far(vec2 uv, vec3 col, vec3 sL, vec3 hz, float br) {
   c = mix(c, alp_lit(vec3(0.93, 0.95, 0.99), 0.52 + 0.48 * lit, lamD, yS), alp_dm);
   float strata = 0.8 + 0.2 * sin(Hs * 260.0 + rn * 6.0 + th * 2.0);
   rk = mix(rk, alp_lit(vec3(0.25, 0.225, 0.21) * strata, 0.75, lamD, yS), alp_dm);
+  // Face rock: its facets follow the spur flanks more crisply than the snow does.
+  float lamR = smoothstep(0.2, 0.85, litR) * cs;
+  vec3 rkF = u_c0 * 0.18 + mix(u_c1, u_c2, 0.5) * 0.10 + sL * 0.14 * litR;
+  rkF = mix(rkF, alp_lit(vec3(0.24, 0.21, 0.185) * (0.85 + 0.3 * bh), 0.45 + 0.3 * litR, lamR, yS), alp_dm);
+  c = mix(c, rkF, ex) * ice;
   c = mix(c, rk, rock * (0.8 + 0.2 * rn));
 
   // Crest rim: sky light at night; by day sunlit, glowing where the sun sits behind the ridge.
@@ -281,9 +398,9 @@ vec3 alp_far(vec2 uv, vec3 col, vec3 sL, vec3 hz, float br) {
   float back = exp(-abs(x - (u_sun.x - 0.5) * sc_aspect()) * 2.5);
   float crl = 0.5 + 0.5 * nc * alp_lx;
   vec3 rimC = mix((sL * 0.8 + vec3(0.1)) * (0.25 + 0.5 * crl) * br, alp_K * (sv * (0.1 + 0.25 * crl + 0.9 * u_golden * back)), alp_dm);
-  c += rimC * exp(-D / (1.4 * pix));
+  c += rimC * exp(-D / (1.4 * pixH));
   c = mix(c, hz, 0.06 + 0.08 * alp_dm + 0.6 * exp(-Hs / 0.05));
-  return mix(col, c, cov);
+  return mix(mix(col, c, cov), plC, pl);
 }
 
 // Layer 2: nearer, darker forested range (height, slope).
@@ -375,33 +492,82 @@ vec3 alp_mid(vec2 uv, vec3 col, vec3 aL, vec3 hz, float br) {
   return mix(col, c, cov);
 }
 
-// Shoreline conifers: (height above base, signed x in half-widths of the winning tree, its height).
-vec3 alp_pines(float x, float density, float h, float seed) {
+// Shoreline trees: mostly spruces of varied build (slim spires to broad cones), now and then a slim
+// larch still holding its golden autumn needles, or a dead silver snag. The tallest at x wins:
+// (height above base, signed x in half-widths, its height, kind: 0 spruce, 1 larch, 2 snag; plus
+// 0.5 on a spruce tier that carries snow).
+vec4 alp_trees(float x, float density, float h, float seed) {
   float cell = floor(x * density);
-  vec3 best = vec3(0.0, 0.0, h);
+  vec4 best = vec4(0.0, 0.0, h, 0.0);
   for (int k = -1; k <= 1; k++) {
     float c = cell + float(k);
     float r1 = hash11(c * 1.37 + seed * 91.1);
     float r2 = hash11(c * 7.13 + seed * 17.9);
+    float r3 = fract(r1 * 13.7 + r2 * 3.1);
     float cx = (c + 0.5 + (r1 - 0.5) * 0.7) / density;
     float th = h * mix(0.5, 1.0, r2);
-    float dn = (x - cx) / (th * 0.25);
+    float kind = step(0.92, r3) + 2.0 * step(r3, 0.035);
+    float wf = kind > 1.5 ? 0.022 : (kind > 0.5 ? 0.15 : mix(0.16, 0.3, fract(r3 * 7.0)));
+    float dn = (x - cx) / (th * wf);
     float u = 1.0 - abs(dn);
     float tiers = floor(th * 150.0) + 3.0;
-    float saw = fract(u * tiers + r1);
-    float hh = th * (u - 0.5 * saw / tiers * (1.0 - 0.45 * u)) * step(0.0, u);
-    if (hh > best.x) best = vec3(hh, dn, th);
+    float tq = u * tiers + r1;
+    float saw = fract(tq);
+    float hh = th * (u - 0.5 * saw / tiers * (1.0 - 0.45 * u));
+    hh = kind > 1.5 ? th * (0.85 + 0.1 * u) : hh;
+    hh *= step(0.0, u);
+    float snowy = 0.5 * step(kind, 0.5) * step(0.42, fract(sin(tq - saw + c * 3.7) * 4375.85));
+    if (hh > best.x) best = vec4(hh, dn, th, kind + snowy);
   }
   return best;
 }
 
-// Log cabin on the far shore: snowy gable roof, two windows (warm when lit), stone chimney with a slow plume.
+// A bull moose standing at the water's edge, facing left, now and then lowering its head to drink.
+// q: offset from its feet in units of 0.001 world. Returns a signed distance (units).
+float alp_moose(vec2 q, float drink) {
+  float d = length((q - vec2(0.3, 8.4)) / vec2(5.6, 2.1)) - 1.0;
+  d *= 2.1;
+  d = min(d, length(q - vec2(-3.0, 10.0)) - 1.8);
+  d = min(d, length(q - vec2(4.3, 8.9)) - 1.9);
+  // Legs: long and slender, a little apart, knees bent at the back.
+  vec2 lg = vec2(abs(q.x + 3.0) - 0.7, q.y);
+  vec2 lb = vec2(abs(q.x - 4.0) - 0.6, q.y);
+  d = min(d, max(abs(lg.x - 0.1 * (lg.y - 4.0)) - 0.42, lg.y - 8.0));
+  d = min(d, max(abs(lb.x + 0.18 * abs(lb.y - 3.5) - 0.3) - 0.45, lb.y - 8.5));
+  d = max(d, -q.y);
+  // Neck and the heavy head (muzzle drooping), lowered to the water when drinking.
+  vec2 hb = mix(vec2(-6.0, 9.6), vec2(-6.4, 5.0), drink);
+  vec2 he = mix(vec2(-9.6, 7.4), vec2(-7.6, 1.0), drink);
+  vec2 pa = q - vec2(-3.6, 9.6);
+  vec2 ba = hb - vec2(-3.6, 9.6);
+  d = min(d, length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)) - 1.15);
+  pa = q - hb;
+  ba = he - hb;
+  float hh = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  d = min(d, length(pa - ba * hh) - (0.95 + 0.25 * hh * hh));
+  // Palmate antlers spreading from the top of the head, with a few tines.
+  vec2 an = q - hb - mix(vec2(0.2, 1.5), vec2(-0.6, 1.4), drink);
+  float ant = length(an / vec2(2.7, 0.75)) - 1.0;
+  ant = min(ant * 0.75, length(vec2(abs(an.x) - 1.7, an.y - 0.75)) - 0.35);
+  return min(d, ant);
+}
+
+// Anti-aliased box: coverage of the half-size h box around the origin of q.
+float alp_box(vec2 q, vec2 h, float aa) {
+  vec2 d = abs(q) - h;
+  return smoothstep(aa, -aa, max(d.x, d.y));
+}
+
+// Log cabin on the far shore: snowy gable roof, two windows (warm when lit), stone chimney with a
+// slow plume, a lantern by the door. Around it: a woodpile under a lean-to, a little sauna hut with
+// a stovepipe, and a rowboat upturned on the bank for the winter.
 vec3 alp_cabin(vec2 p, vec3 col, vec3 aL, vec3 hz, float br, float full) {
   float dx = p.x - alp_cabX;
   float y = p.y - alp_L;
   if (abs(dx) > 0.10 || y > 0.15) return col;
   float t = u_time;
   float aa = sc_aa();
+  float pix = 1.0 / u_res.y;
   vec3 warm = vec3(1.0, 0.60, 0.28);
   float flick = (0.92 + 0.08 * sin(t * 1.3 + sin(t * 0.7) * 2.0)) * alp_on;
   // Chimney smoke drifting downwind (pale wood smoke by day).
@@ -418,6 +584,34 @@ vec3 alp_cabin(vec2 p, vec3 col, vec3 aL, vec3 hz, float br, float full) {
   vec2 wv = vec2(dx - 0.008, y - 0.008);
   float wl0 = length(wv * vec2(0.8, 1.5));
   col += warm * (exp(-wl0 / 0.012) * 0.10 + exp(-wl0 / 0.035) * 0.05 * smoothstep(0.1, 0.06, abs(dx))) * br * flick;
+
+  vec3 wood = mix(mix(u_c0 * 0.12, vec3(0.045, 0.030, 0.024), 0.6), alp_lit(vec3(0.34, 0.20, 0.11), 0.75, 0.5, p.y), alp_dm);
+  vec3 snowC = mix((vec3(0.62, 0.67, 0.80) * 0.20 + aL * 0.22) * br, alp_lit(vec3(0.9, 0.93, 0.98), 0.85, 0.75, p.y), alp_dm);
+  if (y < 0.02 && dx < -0.0225 && dx > -0.088) {
+    // Woodpile under a lean-to against the west wall: stacked log ends (they merge into one tone
+    // when they get smaller than a pixel or two), the lean-to's snowy roof above.
+    float wr = floor(y / 0.0019);
+    float wxq = (dx + 0.04) / 0.0021 + fract(wr * 0.5);
+    vec2 wq = vec2(fract(wxq) - 0.5, (fract(y / 0.0019) - 0.5) * 0.905) * 0.0021;
+    float ends = smoothstep(aa * 0.4, -aa * 0.4, length(wq) - 0.00085) * smoothstep(0.6, 1.4, 0.00085 / pix);
+    vec3 endC = mix(vec3(0.04, 0.03, 0.025) + warm * 0.05 * br * alp_on, alp_lit(vec3(0.60, 0.45, 0.28) * (0.8 + 0.35 * fract(floor(wxq) * 0.37 + wr * 0.61)), 0.7, 0.55, p.y), alp_dm);
+    col = mix(col, mix(wood * 0.45, endC, 0.35 + 0.65 * ends), alp_box(vec2(dx + 0.03185, y - 0.0042), vec2(0.00835, 0.0052), aa * 0.5));
+    // The lean-to's roof board, and the sauna hut's lean roof, both under snow.
+    float hx = dx + 0.074;
+    float ry = y - 0.0136 - (dx + 0.0235) * 0.19;
+    float hy = y - 0.015 - hx * 0.09;
+    float rr = hx < 0.0105 ? hy : ry;
+    float roof = step(-0.0428, dx) + step(-0.0845, dx) * step(dx, -0.0635);
+    col = mix(col, wood * 0.6, roof * (smoothstep(-0.0009 - aa, -0.0009 + aa, rr) - smoothstep(0.0, aa, rr)));
+    col = mix(col, snowC, roof * (smoothstep(0.0, aa, rr) - smoothstep(0.0013 - aa, 0.0013 + aa, rr - 0.0003 * sin(dx * 2000.0))));
+    // A little sauna hut further along the shore: dark board walls, a small window lit in the evening.
+    float hwin = alp_box(vec2(hx - 0.002, y - 0.0103), vec2(0.0016, 0.0013), aa * 0.5);
+    col = mix(col, mix(wood * 0.8, mix(hz * 0.3, warm * 0.9, flick * 0.85), hwin), alp_box(vec2(hx, y - 0.0098), vec2(0.0085, 0.007), aa * 0.5) * step(hy, -0.0009));
+  }
+  // A lantern hung by the door, and its pool of light on the snow.
+  float lan = length(vec2(dx + 0.0168, y - 0.0118));
+  vec3 lanG = warm * (exp(-lan / 0.0008) * 1.2 + exp(-length(vec2(dx + 0.015, (y - 0.004) * 2.5)) / 0.006) * 0.12) * br * flick;
+  col += lanG;
 
   float ax = abs(dx);
   // Walls of stacked logs; the side walls' round log ends stick out on alternate courses.
@@ -441,12 +635,10 @@ vec3 alp_cabin(vec2 p, vec3 col, vec3 aL, vec3 hz, float br, float full) {
   float cov = max(max(wall, gable), max(max(fascia, roofSnow), chim));
   if (cov <= 0.0) return col;
 
-  vec3 wood = mix(mix(u_c0 * 0.12, vec3(0.045, 0.030, 0.024), 0.6), alp_lit(vec3(0.34, 0.20, 0.11), 0.75, 0.5, p.y), alp_dm);
   vec3 c = wood * (0.75 + 0.25 * lf);
   c *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.18, lf));
   c += warm * 0.05 * exp(-length(wv) / 0.01) * br * flick;
   c = mix(c, wood * 0.55, fascia);
-  vec3 snowC = mix((vec3(0.62, 0.67, 0.80) * 0.20 + aL * 0.22) * br, alp_lit(vec3(0.9, 0.93, 0.98), 0.85, 0.75, p.y), alp_dm);
   float sLit = smoothstep(yTop, yTop + snowT, y) * 0.35 + 0.65;
   c = mix(c, snowC * sLit, roofSnow);
   vec3 stone = mix(u_c0 * 0.16 + vec3(0.02), alp_lit(vec3(0.30, 0.29, 0.28), 0.7, 0.5, p.y), alp_dm);
@@ -462,44 +654,114 @@ vec3 alp_cabin(vec2 p, vec3 col, vec3 aL, vec3 hz, float br, float full) {
   // Plank door.
   float door = step(abs(dx + 0.010), 0.0042) * step(y, 0.0135) * step(0.0, y);
   c = mix(c, wood * (0.55 + 0.25 * step(0.5, fract(dx * 700.0))), door);
+  c += lanG;
   return mix(col, c, cov);
 }
 
-// Layer 3: dense conifers and a snowy bank along the far shore, plus the cabin.
+// Layer 3: the far shore. A stand of varied trees (snow clumps on spruce tiers, golden larches, silver
+// snags), a snow bank with boulders along the waterline, a fallen spruce, reed beds, a moose at the
+// water's edge, and the cabin with its outbuildings.
 vec3 alp_shore(vec2 uv, vec3 col, vec3 aL, vec3 hz, float br, float full) {
   vec2 p = sc_world(uv, 0.6);
   if (p.y > alp_L + 0.15) return col;
   float x = p.x;
+  float y = p.y - alp_L;
   float pix = 1.0 / u_res.y;
-  if (p.y < alp_L + 0.09) {
+  float aa = sc_aa();
+  if (y < 0.09) {
+    float dc = x - alp_cabX;
     float clump = sc_n1(x * 3.1 + 21.0) * 0.65 + sc_n1(x * 7.3 + 4.0) * 0.35;
     float th = 0.022 + 0.045 * smoothstep(0.35, 0.8, clump) + 0.018 * smoothstep(0.15, 0.85, abs(x));
-    th *= mix(0.2, 1.0, smoothstep(0.035, 0.085, abs(x - alp_cabX)));
-    vec3 tr = alp_pines(x, 105.0, th, 5.0);
-    float bank = alp_L + 0.0022 + 0.0014 * sc_n1(x * 60.0) + 0.004 * (1.0 - smoothstep(0.02, 0.07, abs(x - alp_cabX)));
-    float h = max(bank, alp_L + 0.002 + tr.x);
-    float cov = sc_below(p.y, h);
-    if (cov > 0.0) {
-      float D = max(h - p.y, 0.0);
+    th *= mix(0.2, 1.0, smoothstep(0.035, 0.085, abs(dc)));
+    vec4 tr = alp_trees(x, 105.0, th, 5.0);
+    float hT = 0.002 + tr.x;
+    float bank = 0.0022 + 0.0014 * sc_n1(x * 60.0) + 0.004 * (1.0 - smoothstep(0.02, 0.07, abs(dc)));
+    // Night snow light, and the same snow by day.
+    vec3 snowN = (vec3(0.6, 0.65, 0.78) * 0.10 + aL * 0.10) * br;
+    vec3 warmB = vec3(1.0, 0.6, 0.28) * 0.16 * br * alp_on * exp(-abs(dc - 0.008) / 0.025);
+    float tc = sc_below(y, hT);
+    if (tc > 0.0) {
+      float D = max(hT - y, 0.0);
       float tip = 1.0 - smoothstep(0.0012, 0.0038, D);
       float lSide = smoothstep(-0.35, 0.6, tr.y * alp_lx);
       float tall = smoothstep(0.012, 0.03, tr.z);
       vec3 c = u_c0 * 0.12 + mix(u_c1, u_c2, 0.5) * 0.03;
-      c += (vec3(0.55, 0.6, 0.7) * 0.10 + aL * 0.10) * br * tip * (0.3 + 0.7 * lSide) * tall;
+      c += (vec3(0.55, 0.6, 0.7) * 0.10 + aL * 0.10) * br * tip * (0.3 + 0.7 * lSide) * tall * 0.5;
       c += aL * exp(-D / (1.2 * pix)) * 0.05 * br;
       // Day: dark spruce greens, the sun side of each tree catching light.
       vec3 pine = mix(vec3(0.045, 0.10, 0.075), vec3(0.075, 0.115, 0.06), fract(tr.z * 911.0));
-      vec3 cD = alp_lit(pine, 0.8, (0.15 + 0.85 * lSide) * (0.45 + 0.55 * tip), p.y);
-      c = mix(c, cD, alp_dm);
-      // Snow bank at the waterline, warmed near the cabin when its lights are on.
-      float bk = sc_below(p.y, bank);
-      float bSh = 0.6 + 0.4 * smoothstep(bank - 0.003, bank, p.y);
-      vec3 bankC = (vec3(0.6, 0.65, 0.78) * 0.10 + aL * 0.10) * br * bSh;
-      bankC = mix(bankC, alp_lit(vec3(0.88, 0.91, 0.97), 0.8, 0.7 * bSh, p.y), alp_dm);
-      bankC += vec3(1.0, 0.6, 0.28) * 0.16 * br * alp_on * exp(-abs(x - alp_cabX - 0.008) / 0.025);
-      c = mix(c, bankC, bk);
-      c = mix(c, hz, 0.10 + 0.1 * alp_dm);
-      col = mix(col, c, cov);
+      c = mix(c, alp_lit(pine, 0.8, (0.15 + 0.85 * lSide) * (0.45 + 0.55 * tip), p.y), alp_dm);
+      if (tr.w < 0.9) {
+        // Snow lying in clumps on the upper side of some spruce tiers (on the stand's outline).
+        float st = (0.0014 + 0.001 * fract(tr.z * 53.0)) * step(0.25, tr.w);
+        float sn = (1.0 - smoothstep(st - aa * 0.7, st + aa * 0.7, D)) * smoothstep(1.0, 2.0, st / pix);
+        c = mix(c, mix(snowN * (0.7 + 0.5 * lSide), alp_lit(vec3(0.88, 0.91, 0.97), 0.8, 0.25 + 0.75 * lSide, p.y), alp_dm) + warmB * 0.5, sn);
+      } else if (tr.w < 1.5) {
+        // Larch: a slimmer conifer still holding its autumn needles, gold by day.
+        vec3 gold = vec3(0.50, 0.35, 0.11) * (0.85 + 0.3 * fract(tr.z * 31.0));
+        c = mix(c * 1.1, alp_lit(gold, 0.75, (0.15 + 0.85 * lSide) * (0.5 + 0.5 * tip), p.y), alp_dm);
+      } else {
+        // A dead snag, weathered silver.
+        c = mix(u_c0 * 0.1 + aL * 0.04 * br, alp_lit(vec3(0.46, 0.43, 0.40), 0.8, 0.2 + 0.7 * lSide, p.y), alp_dm);
+      }
+      col = mix(col, mix(c, hz, 0.10 + 0.1 * alp_dm), tc);
+    }
+    // Snow bank at the waterline, warmed near the cabin when its lights are on.
+    float bk = sc_below(y, bank);
+    if (bk > 0.0) {
+      float bSh = 0.6 + 0.4 * smoothstep(bank - 0.003, bank, y);
+      vec3 bankC = mix(snowN * bSh, alp_lit(vec3(0.88, 0.91, 0.97), 0.8, 0.7 * bSh, p.y), alp_dm) + warmB;
+      // A dark, undercut line where the bank meets the water.
+      bankC *= 0.55 + 0.45 * smoothstep(0.0, 0.0009, y);
+      col = mix(col, mix(bankC, hz, 0.1 + 0.1 * alp_dm), bk);
+    }
+    if (y < 0.018) {
+      vec3 rockC = mix(u_c0 * 0.08 + aL * 0.02 * br, alp_lit(vec3(0.23, 0.22, 0.21), 0.7, 0.5, p.y), alp_dm);
+      vec3 snowC = mix(snowN, alp_lit(vec3(0.88, 0.91, 0.97), 0.85, 0.75, p.y), alp_dm) + warmB;
+      // Boulders along the waterline (one to a cell, about half the cells), snow on their crowns.
+      float bc = floor(x * 30.0);
+      float bq = hash11(bc * 3.3 + 1.7);
+      float brr = (0.0024 + 0.0028 * fract(bq * 13.3)) * step(0.62, bq) * smoothstep(0.03, 0.05, abs(dc - 0.045));
+      float bdx = (x - (bc + 0.3 + 0.4 * fract(bq * 7.1)) / 30.0) / max(brr, 0.0001);
+      float bTop = 0.0003 + brr * 0.8 * sqrt(max(1.0 - bdx * bdx, 0.0));
+      float bo = sc_below(y, bTop) * step(abs(bdx), 1.0) * step(0.0001, brr);
+      float bsn = smoothstep(-aa * 0.5, aa * 0.5, y - bTop + brr * (0.38 + 0.1 * sin(bdx * 5.0 + bq * 9.0)));
+      col = mix(col, mix(rockC * (0.8 + 0.4 * smoothstep(0.0, 1.0, -bdx * alp_lx)), snowC, bsn), bo);
+      // A fallen spruce lying down the bank into the shallows, its root plate up the slope; snow
+      // along its top.
+      if (x > 0.27 && x < 0.345 && full > 0.5) {
+        vec2 lp = vec2(x - 0.284, y - 0.0066);
+        vec2 lv = vec2(0.052, -0.0054);
+        vec2 lr = lp - lv * clamp(dot(lp, lv) / dot(lv, lv), 0.0, 1.0);
+        float logD = min(length(lr) - 0.001, length((lp + vec2(0.0032, -0.0008)) / vec2(1.0, 1.3)) - 0.0028);
+        vec3 bark = mix(u_c0 * 0.07 + aL * 0.03 * br, alp_lit(vec3(0.24, 0.19, 0.15), 0.7, 0.3 + 0.6 * smoothstep(-0.0008, 0.0008, lr.y), p.y), alp_dm);
+        col = mix(col, mix(bark, snowC, smoothstep(0.0002, 0.0007, lr.y)), smoothstep(aa * 0.7, -aa * 0.7, logD));
+      }
+      // Reed beds standing in the shallows: dry stalks swaying a little, a few cattail heads.
+      float rz = smoothstep(0.62, 0.76, sc_n1(x * 7.0 + 3.0)) + smoothstep(0.03, 0.01, abs(dc + 0.075));
+      if (rz > 0.0 && y < 0.009) {
+        float rc = floor(x * 520.0);
+        float rh = hash11(rc * 1.9 + 7.0);
+        float rH = (0.0016 + 0.0068 * rh * rh * rh) * min(rz, 1.0);
+        float ry = y / rH;
+        float rx = x - (rc + 0.5 + 0.6 * (fract(rh * 7.0) - 0.5)) / 520.0 - ((rh - 0.5) * 0.0022 + sin(u_time * 0.5 + rc * 0.37) * 0.0004) * ry * ry;
+        float rw = 0.0004 * (1.0 - 0.5 * ry) + 0.0005 * step(0.8, rh) * smoothstep(0.62, 0.66, ry) * (1.0 - smoothstep(0.86, 0.9, ry));
+        float reed = clamp((rw + 0.5 * pix - abs(rx)) / pix, 0.0, 1.0) * step(ry, 1.0) * step(1.0 - 0.8 * min(rz, 1.0), fract(rh * 3.3));
+        vec3 rC = mix(u_c0 * 0.07 + aL * 0.04 * br * ry, alp_lit(vec3(0.52, 0.42, 0.26) * (0.8 + 0.4 * fract(rh * 11.0)), 0.75, 0.4 + 0.5 * ry, p.y), alp_dm);
+        col = mix(col, rC, reed);
+      }
+      // The moose, at the water's edge east of the bay, now and then lowering its head to drink.
+      if (abs(x - 0.44) < 0.016 && y < 0.017) {
+        float s = fract(u_time / 53.0 + 0.2);
+        float drink = smoothstep(0.6, 0.68, s) * (1.0 - smoothstep(0.9, 0.98, s));
+        float md = alp_moose(vec2(x - 0.44, y - 0.0003) / 0.001, drink);
+        float mpx = pix / 0.001;
+        float mo = smoothstep(mpx * 0.75, -mpx * 0.75, md);
+        vec3 mC = mix(u_c0 * 0.05 + vec3(0.006), alp_lit(vec3(0.10, 0.07, 0.05), 0.6, 0.35, p.y), alp_dm);
+        // Rim of sky light along its back at night.
+        mC += mix(aL * 0.06 * br, alp_K * 0.06, alp_dm) * smoothstep(-2.0 * mpx, 0.0, md) * step(9.0, (y - 0.0003) / 0.001);
+        col = mix(col, mix(mC, hz, 0.08), mo);
+      }
     }
   }
   return alp_cabin(p, col, aL, hz, br, full);
@@ -508,13 +770,13 @@ vec3 alp_shore(vec2 uv, vec3 col, vec3 aL, vec3 hz, float br, float full) {
 // All land above the shoreline over the given sky: called once, with the mirrored coordinate for
 // lake pixels (full = 0 there, which only skips the tiniest details).
 vec3 alp_land(vec2 uv, vec3 sky, vec3 aL, vec3 sL, vec3 hz, float br, float full) {
-  if (uv.y > alp_L + 0.34) return sky;
+  if (uv.y > alp_L + 0.34 * alp_hm) return sky;
   float t = u_time;
-  vec3 col = alp_far(uv, sky, sL, hz, br);
+  vec3 col = alp_far(uv, sky, sL, hz, br, full);
   if (uv.y > alp_L + 0.19) return col;
   float x = (uv.x - 0.5) * sc_aspect();
   // Valley fog drifting between the far peaks and the forested range (thicker around dawn).
-  float drift = vnoise(vec2(x * 2.2 - t * 0.02, uv.y * 9.0 + t * 0.01)) * 0.65 + vnoise(vec2(x * 5.3 + t * 0.015, uv.y * 21.0)) * 0.35;
+  float drift = vnoise(vec2(x * 2.6 - t * 0.02, uv.y * 11.0 + t * 0.01));
   vec3 mc = alp_mistC(hz, x);
   float vf = exp(-max(uv.y - alp_L - 0.03, 0.0) / (0.03 + 0.02 * alp_mist)) * smoothstep(0.19, 0.13, uv.y - alp_L);
   col = mix(col, mc * 1.05, vf * (0.25 + 0.35 * drift) * (0.7 + 0.35 * alp_mist));
@@ -546,35 +808,50 @@ vec3 alp_birds(vec2 uv, vec3 col) {
   return mix(col, mix(vec3(0.05, 0.06, 0.09), vec3(0.09, 0.05, 0.07), u_golden), b * vis * 0.85);
 }
 
-// Wooden jetty below the cabin with a red canoe moored beside it, drawn on the water with short
-// reflections. x: world x relative to the cabin (shore depth), d: depth below the shoreline (uv).
+// The cabin's dock, drawn on the water: a walkway out from the bank to a T-head, snow lying on the
+// boards, dark plank fronts and posts standing in their own wavering reflections, a lantern on the
+// end post (lit with the cabin), and a red canoe moored in front. x: world x relative to the cabin
+// (shore depth), d: depth below the shoreline (uv).
+float alp_dockPosts(float x, float d, float aa) {
+  float px = min(min(abs(x - 0.035), abs(x - 0.057)), abs(x - 0.079));
+  float post = (1.0 - smoothstep(0.00055, 0.00055 + aa, px)) * step(0.0098, d) * step(d, 0.0128);
+  float front = alp_box(vec2(x - 0.057, d - 0.0104), vec2(0.024, 0.0006), aa * 0.5);
+  return max(post, front);
+}
+
 vec3 alp_jetty(vec3 col, float x, float d, float br) {
   float aa = sc_aa();
-  float jx = x - 0.050;
-  // Deck seen at a grazing angle: widening toward the viewer, planks across it.
-  float hw = 0.0030 + d * 0.12;
-  float deck = (1.0 - smoothstep(hw - aa, hw + aa, abs(jx))) * (1.0 - smoothstep(0.0112 - aa, 0.0112 + aa, d));
-  float plank = 0.8 + 0.2 * step(0.35, fract(d * 1300.0));
-  // Posts under the far end, standing in their own reflections.
-  float pd = d - 0.0112;
-  float post = (1.0 - smoothstep(0.0005, 0.0005 + aa, abs(abs(jx) - hw * 0.72))) * step(0.0, pd) * (1.0 - smoothstep(0.0024, 0.004, pd));
-  // Canoe: slim hull with upturned ends, waterline at d = 0.0082; mirrored below it.
-  float cu = (x - 0.071) / 0.0135;
-  float dy = 0.0082 - d;
-  float top = 0.0015 + 0.0017 * cu * cu * cu * cu;
+  float pix = 1.0 / u_res.y;
+  float t = u_time;
+  vec3 warm = vec3(1.0, 0.6, 0.28) * 0.08 * br * alp_on;
+  vec3 wood = mix(vec3(0.035, 0.028, 0.028) + warm, alp_lit(vec3(0.33, 0.26, 0.19), 0.8, 0.55, alp_L), alp_dm);
+  vec3 snow = mix(mix(u_c1, u_c2, 0.5) * 0.3 * br + warm * 2.0, alp_lit(vec3(0.88, 0.91, 0.97), 0.85, 0.75, alp_L), alp_dm);
+  vec3 red = mix(vec3(0.05, 0.02, 0.02) + warm * 0.5, alp_lit(vec3(0.60, 0.13, 0.06), 0.8, 0.65, alp_L), alp_dm);
+  // Reflections below the posts' waterline: the posts and the dock's dark front, wavering.
+  float dW = 0.0128;
+  float dmr = 2.0 * dW - d;
+  float xr = x + sin(d * 2600.0 - t * 1.6) * 0.0005 * smoothstep(dW, dW + 0.004, d);
+  col = mix(col, col * 0.45 + wood * 0.2, alp_dockPosts(xr, dmr, aa) * step(dW, d) * 0.8);
+  // Walkway out from the bank (widening a little toward the viewer) and the T-head across its end,
+  // their tops under snow; the boards' dark front faces and the posts.
+  float hw = 0.0021 + d * 0.06;
+  float walk = (1.0 - smoothstep(hw - aa * 0.5, hw + aa * 0.5, abs(x - 0.050))) * step(d, 0.0076);
+  float head = alp_box(vec2(x - 0.057, d - 0.0087), vec2(0.024, 0.0011), aa * 0.5);
+  float edge = smoothstep(hw - 0.0006, hw, abs(x - 0.050)) * walk;
+  col = mix(col, mix(snow * (0.85 + 0.15 * smoothstep(0.0076, 0.009, d)), wood * 0.7, edge), max(walk, head));
+  col = mix(col, wood * 0.55, alp_dockPosts(x, d, aa) * (1.0 - head));
+  // The lantern on the end post, and its reflection trailing down the water.
+  float lpx = x - 0.0795;
+  col = mix(col, wood * 0.5, (1.0 - smoothstep(0.00045, 0.00045 + aa, abs(lpx))) * step(0.004, d) * step(d, 0.0077));
+  float lg = exp(-length(vec2(lpx, d - 0.0042)) / 0.0009);
+  float rg = exp(-length(vec2(lpx + sin(d * 2500.0 - t * 2.0) * 0.0006, (d - 0.0214) * 0.3)) / 0.0011) * step(0.0135, d);
+  col += vec3(1.0, 0.62, 0.30) * (lg * 1.4 + rg * 0.45) * alp_on * br;
+  // Canoe moored along the T-head: slim hull with upturned ends; its reflection below the waterline.
+  float cu = (x - 0.058) / 0.0128;
+  float dy = 0.0152 - d;
+  float top = 0.0013 + 0.0016 * cu * cu * cu * cu;
   float hull = step(abs(cu), 1.0) * (1.0 - smoothstep(top - aa, top + aa, abs(dy))) * (1.0 - smoothstep(0.8, 1.0, abs(cu)) * step(0.0, -dy));
   float gun = smoothstep(top - 3.0 * aa, top - aa, dy);
-  vec3 warm = vec3(1.0, 0.6, 0.28) * 0.08 * br * alp_on;
-  vec3 wood = mix(vec3(0.04, 0.03, 0.028) + warm, alp_lit(vec3(0.40, 0.29, 0.18), 0.85, 0.75, alp_L), alp_dm);
-  vec3 red = mix(vec3(0.05, 0.02, 0.02) + warm * 0.5, alp_lit(vec3(0.60, 0.13, 0.06), 0.8, 0.65, alp_L), alp_dm);
-  col = mix(col, wood * plank, deck);
-  col = mix(col, wood * 0.3, post * 0.85);
-  // A lantern on a post at the end of the jetty, lit with the cabin, and its reflection.
-  float lpx = jx - 0.0036;
-  col = mix(col, wood * 0.3, (1.0 - smoothstep(0.00045, 0.00045 + aa, abs(lpx))) * step(0.0065, d) * step(d, 0.0112));
-  float lg = exp(-length(vec2(lpx, d - 0.0065)) / 0.0011);
-  float rg = exp(-length(vec2(lpx + sin(d * 2500.0 - u_time * 2.0) * 0.0006, (d - 0.0159) * 0.35)) / 0.0012) * step(0.0112, d);
-  col += vec3(1.0, 0.62, 0.30) * (lg * 1.3 + rg * 0.5) * alp_on * br;
   col = mix(col, mix(red * (1.0 + 0.5 * gun), col * 0.6 + red * 0.35, step(dy, 0.0)), hull);
   return col;
 }
@@ -629,12 +906,15 @@ vec4 alp_spruce(vec2 q, float cx, float y0, float y1, float seed, float aa) {
   float lq = adx * 115.0 + seed * 3.1 + side * 0.5;
   float lf = fract(lq) * 2.0 - 1.0;
   float lobe = (1.0 - lf * lf) * (0.4 + 0.6 * hash11(floor(lq) + seed * 7.0));
-  float tv = v * tiers + side * 0.45 - an * 0.9 * (0.5 + 0.5 * vc) - lobe * 0.12 * smoothstep(0.2, 0.5, an);
+  // A fringe of needle tips hanging from each whorl's lower edge (fading out before it gets finer
+  // than a few pixels).
+  float nd = abs(fract(adx * 420.0 + v * 9.0) * 2.0 - 1.0) * smoothstep(2.0, 4.0, 1.0 / (420.0 * aa));
+  float tv = v * tiers + side * 0.45 - an * 0.9 * (0.5 + 0.5 * vc) - (lobe * 0.12 + nd * 0.07) * smoothstep(0.2, 0.5, an);
   float tier = floor(tv);
   float fr = tv - tier;
   float rw = hash11(tier * 3.3 + seed * 11.0 + side * 5.0);
   float wsc = W * (0.74 + 0.46 * rw);
-  float w = wsc * (0.52 + 0.48 * pow(fr, 0.6));
+  float w = wsc * (0.52 + 0.48 * pow(fr, 0.6)) * (1.0 + 0.05 * abs(fract(q.y * 300.0 + adx * 60.0) * 2.0 - 1.0) * smoothstep(2.0, 4.0, 1.0 / (300.0 * aa)));
   float cov = (1.0 - smoothstep(w - aa, w + aa, adx)) * smoothstep(-0.02, 0.0, v);
   float tk = 0.0055 * smoothstep(0.0, 0.12, v);
   cov = max(cov, (1.0 - smoothstep(tk - aa, tk + aa, adx)) * step(0.0, v));
@@ -657,8 +937,9 @@ float alp_fgScale() {
   return clamp(0.5 * sc_aspect() / 0.89, 0.55, 1.1);
 }
 
-// Layer 5: framing foreground at the far left and right edges (rocks + spruces), drawn in a frame
-// anchored to each bottom corner so it never reaches the centre.
+// Layer 5: framing foreground at the far left and right edges (rocks + spruces, fox tracks on the
+// right-hand snow cap, an owl in the right-hand spruce), drawn in a frame anchored to each bottom
+// corner so it never reaches the centre.
 vec3 alp_fg(vec2 uv, vec3 col, float br) {
   float halfW = 0.5 * sc_aspect();
   vec2 p = sc_world(uv, 1.0);
@@ -675,11 +956,12 @@ vec3 alp_fg(vec2 uv, vec3 col, float br) {
   vec3 sL = texture2D(u_skyTex, vec2(uv.x, 0.7)).rgb;
   vec3 snowLit = (vec3(0.60, 0.65, 0.78) * 0.12 + aL * 0.08 + sL * sL * 1.1) * br;
 
-  // Spruces rooted well below the rock line (the inner one only where there is room).
+  // Spruces rooted well below the rock line (the inner one only where there is room). Their roots:
+  // alp_rockTop(c, s).x at each trunk, precomputed (saves two inlined copies).
   float c1 = 0.055 + 0.02 * s;
   float c2 = 0.175 - 0.03 * s;
-  vec4 tA = alp_spruce(q, c1, alp_rockTop(c1, s).x - 0.05, 0.80 - 0.06 * s, 1.0 + s, aa);
-  vec4 tB = alp_spruce(q, c2, alp_rockTop(c2, s).x - 0.05, 0.56 - 0.07 * s, 3.0 + s, aa);
+  vec4 tA = alp_spruce(q, c1, mix(0.1078, 0.1121, s) - 0.05, 0.80 - 0.06 * s, 1.0 + s, aa);
+  vec4 tB = alp_spruce(q, c2, mix(0.0511, 0.0489, s) - 0.05, 0.56 - 0.07 * s, 3.0 + s, aa);
   tB *= step(0.55, halfW);
   bool wA = tA.x >= tB.x;
   vec4 tr = wA ? tA : tB;
@@ -720,6 +1002,10 @@ vec3 alp_fg(vec2 uv, vec3 col, float br) {
   float capD = 0.005 + 0.013 * capN;
   float cap = 1.0 - smoothstep(capD - aa, capD + aa, D);
   float capL = 0.62 + 0.38 * smoothstep(capD, 0.0, D);
+  // A fox's line of tracks across the right-hand cap: paired prints, shadowed dimples in the snow.
+  vec2 fp = vec2(fract(e / 0.013) - 0.5, (D - 0.0042 - 0.0011 * (2.0 * step(0.5, fract(e / 0.026)) - 1.0)) / 0.013);
+  float fox = smoothstep(1.0, -1.0, (length(fp / vec2(0.1, 0.065)) - 1.0) * 0.0013 / aa) * s * step(0.07, e) * step(e, 0.34) * smoothstep(0.7, 1.4, 0.0013 / aa);
+  capL *= 1.0 - 0.3 * fox;
   cap = max(cap, ledge * (1.0 - joint));
   rock = mix(rock, mix(snowLit * capL, alp_lit(vec3(0.9, 0.93, 0.98), 0.75 * capL, 0.3 + 0.6 * topLit, p.y), alp_dm), cap);
   rock += mix(aL * 0.06 * br, alp_K * (0.1 * topLit * alp_sunV(p.y)), alp_dm) * exp(-D / (2.0 * aa));
@@ -747,6 +1033,28 @@ vec3 alp_fg(vec2 uv, vec3 col, float br) {
   col = mix(col, grassC, grass);
   float drape = 0.006 + 0.012 * capN;
   col = mix(col, tree, tr.x * (1.0 - rc * smoothstep(drape, drape + 0.004, D)));
+  // A great grey owl perched on a bough of the right-hand spruce, watching the lake: barred grey
+  // plumage, a pale facial disc, ear tufts; its eyes catch the light at night, and now and then it
+  // blinks.
+  vec2 o = (q - vec2(c1 + 0.034, 0.425)) / 0.001;
+  if (s > 0.5 && abs(o.x) < 9.0 && o.y > -5.0 && o.y < 30.0) {
+    float od = (length((o - vec2(0.0, 10.0)) / vec2(6.6, 10.5)) - 1.0) * 6.6;
+    od = min(od, length(o - vec2(0.0, 21.5)) - 6.0);
+    od = min(od, length(vec2(abs(o.x) - 3.6, o.y - 26.6)) - 1.6);
+    od = min(od, max(abs(o.x) - 2.0 - 0.15 * o.y, abs(o.y + 1.5) - 2.8));
+    float oaa = aa * 700.0;
+    float owl = smoothstep(oaa, -oaa, od);
+    float disc = smoothstep(oaa, -oaa, length((o - vec2(0.0, 21.0)) / vec2(1.0, 0.9)) - 4.7);
+    vec2 ey = vec2(abs(o.x) - 2.1, o.y - 21.9);
+    float blink = step(0.035, fract(u_time / 11.0 + 0.4));
+    float eye = smoothstep(oaa, -oaa, length(ey / vec2(1.0, mix(0.2, 1.0, blink))) - 1.05);
+    float bar = 0.86 + 0.14 * step(0.5, fract(o.y * 0.42 + abs(o.x) * 0.12));
+    vec3 owlN = dark * 1.6 + snowLit * 0.12 * smoothstep(-oaa * 3.0, 0.0, od) + aL * 0.02 * br;
+    vec3 owlD = alp_lit(mix(vec3(0.33, 0.31, 0.29) * bar, vec3(0.55, 0.52, 0.48), disc * 0.8), 0.6, 0.25 + 0.6 * sideL, p.y);
+    vec3 oc = mix(owlN, owlD, alp_dm);
+    oc = mix(oc, mix(vec3(0.9, 0.6, 0.15) * (0.25 + 0.5 * br), alp_lit(vec3(0.75, 0.6, 0.1), 0.7, 0.6, p.y), alp_dm) * mix(0.15, 1.0, blink), eye);
+    col = mix(col, oc, owl);
+  }
   return col;
 }
 
@@ -825,7 +1133,7 @@ vec3 alp_low(vec2 uv, vec3 sky, float br) {
     float spk = pow(max(sin(ph2 + w1 * 4.0), 0.0), 10.0) * vis2 * (0.4 + 0.6 * dash);
     col += alp_K * (path * (crest * dash * 3.0 + spk * 1.2 + 0.08) + spk * lane * 0.12 * u_day) * alp_dm;
     // Bright waterline and a soft shimmer along the far shore.
-    float sh = 0.55 + 0.45 * vnoise(vec2(xs * 40.0 - t * 0.3, t * 0.2));
+    float sh = 0.55 + 0.45 * sc_n1(xs * 40.0 - t * 0.3 + 3.0 * sin(t * 0.2));
     col += mix(mix(sL, vec3(0.6), 0.3) * br, alp_A * 0.5 + alp_K * 0.15, alp_dm) * (exp(-d / (1.3 * pix)) * 0.10 + exp(-d / 0.004) * 0.05 * sh);
     // Warm window light trailing across the water, broken by the ripples.
     float wx0 = sc_world(uv, 0.6).x - alp_cabX;
@@ -846,6 +1154,24 @@ vec3 alp_low(vec2 uv, vec3 sky, float br) {
     rings += 0.6 * step(0.3, fage) * (1.0 - smoothstep(0.3 * pix, 1.4 * pix, abs(fr2 - rr * rr * 0.36) / fgr));
     rings *= step(0.75, fh) * (1.0 - fage) * (1.0 - fage) * smoothstep(0.8 * pix, 2.5 * pix, rr / (Z * Z)) * smoothstep(0.1, 0.22, abs(uv.x - 0.5));
     col = mix(col, col * 1.4 + mix(sL * 0.05 * br, alp_A * 0.2, alp_dm), clamp(rings, 0.0, 1.0) * 0.7);
+    // Pancake ice: round pans of new ice with raised white rims, drifting very slowly on the near
+    // water toward the sides (circles in the lake plane, anti-aliased by their on-screen footprint,
+    // faded out before they thin to slivers).
+    if (abs(xs) > 0.3 && d > 0.07) {
+      vec2 ip = vec2((X + t * 0.012) * 0.9, Z * 1.3);
+      vec2 ic = floor(ip);
+      float ih = hash21(ic + 31.0);
+      vec2 io = ip - ic - 0.5 - (hash22(ic + 7.0) - 0.5) * 0.3;
+      float ir = (0.16 + 0.2 * fract(ih * 7.3)) * step(0.62, ih) * smoothstep(0.3, 0.45, abs(xs));
+      float ipx = pix * length(vec2(io.x * 0.9 * Z, io.y * 1.3 * Z * Z)) / max(length(io), 0.001);
+      float pd = length(io * vec2(1.0, 1.0 + 0.3 * (ih - 0.8))) - ir * (1.0 + 0.07 * sin(io.x * 23.0 + io.y * 17.0 + ih * 40.0));
+      float pan = smoothstep(ipx, -ipx, pd) * smoothstep(2.0, 5.0, ir / (1.3 * Z * Z * pix));
+      float rim = smoothstep(-0.08 * ir - ipx, -0.08 * ir, pd);
+      // Snow-dusted, with a sheen of the sky on the wet ice.
+      vec3 iceC = mix(mix(sL, vec3(0.5), 0.3) * 0.75 * br + hz * 0.2, alp_lit(vec3(0.70, 0.78, 0.86), 0.85, 0.55, alp_L), alp_dm);
+      iceC = mix(iceC, base, 0.4);
+      col = mix(col, iceC * (0.8 + 0.3 * rim), pan * (0.7 + 0.25 * rim));
+    }
     // A pair of loons paddling a slow loop off the left shore, trailing a V wake.
     float la = t * 0.011 + 1.0;
     vec2 lh = normalize(vec2(-1.3 * sin(la), cos(la)));
@@ -867,9 +1193,9 @@ vec3 alp_low(vec2 uv, vec3 sky, float br) {
     col = mix(col, mix(u_c0 * 0.04 + aL * 0.02 * br, alp_lit(vec3(0.03, 0.035, 0.04), 0.8, 0.4, alp_L), alp_dm), L.x);
     col += mix(sL * 0.08 * br, alp_K * 0.14, alp_dm) * L.z;
     // Mist banks drifting low over the far water (thicker around dawn, glowing with the low sun).
-    float mn = vnoise(vec2(xs * 3.0 - t * 0.03, d * 30.0 + t * 0.01)) * 0.6 + vnoise(vec2(xs * 7.0 + t * 0.02, d * 70.0)) * 0.4;
+    float mn = vnoise(vec2(xs * 3.6 - t * 0.03, d * 38.0 + t * 0.01));
     col = mix(col, alp_mistC(hz, xs), exp(-d / (0.035 + 0.03 * alp_mist)) * (0.3 + 0.7 * smoothstep(0.3, 0.75, mn)) * (0.3 + 0.35 * alp_mist));
-    if (d < 0.02 && abs(wx0 - 0.062) < 0.03) col = alp_jetty(col, wx0, d, br);
+    if (d < 0.025 && abs(wx0 - 0.058) < 0.03) col = alp_jetty(col, wx0, d, br);
   }
   return col;
 }
@@ -881,7 +1207,7 @@ vec3 scene_alpine(vec2 uv, vec3 sky) {
   bool nearEdge = e < 0.42;
   float br = alp_bright();
   vec3 col = sky;
-  if (uv.y > alp_L + 0.34) {
+  if (uv.y > alp_L + 0.34 * alp_hm) {
     col = alp_birds(uv, sky);
     if (!nearEdge || uv.y > 0.9) return col;
   } else {
