@@ -22,8 +22,17 @@ export function loadFirebase() {
       const auth = A.getAuth(app);
       const db = F.initializeFirestore(app, { ignoreUndefinedProperties: true, localCache: F.memoryLocalCache() });
       removeOldCache();
-      ready = { app, auth, db, A, F };
-      return ready;
+      const bundle = { app, auth, db, A, F };
+      // On phones and in Safari, auth start-up also loads the hidden frame the Google popup reports
+      // back to. Count the SDK as ready (popup can open straight from a tap) only once that's done:
+      // otherwise the popup first waits for the frame, and Safari blocks a popup opened that late.
+      auth
+        .authStateReady()
+        .catch(() => {})
+        .finally(() => {
+          ready = bundle;
+        });
+      return bundle;
     })().catch((err) => {
       loading = null;
       throw err;
@@ -46,8 +55,8 @@ function removeOldCache() {
 }
 
 /**
- * The loaded SDK, or null if it hasn't finished loading. Sign-in popups must open straight from a
- * click (browsers block popups after a slow await), so the UI preloads and then uses this.
+ * The loaded and initialised SDK, or null if it isn't ready yet. Sign-in popups must open straight
+ * from a click (browsers block popups after a slow await), so the UI preloads and then uses this.
  */
 export function firebaseIfReady() {
   return ready;

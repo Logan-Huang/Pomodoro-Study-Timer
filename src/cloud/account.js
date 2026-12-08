@@ -16,6 +16,7 @@ const state = {
   linkSentTo: null, // email a sign-in link was just sent to
   needEmail: false, // a sign-in link was opened on a device that doesn't know the email
   pendingDelete: false, // waiting for the user to confirm deletion via email
+  finishing: false, // the Google popup closed and we're waiting for the sign-in to land
 };
 
 let fb = null;
@@ -47,8 +48,8 @@ export function friendlyError(err) {
   const code = err?.code || '';
   const map = {
     'auth/popup-blocked': 'Your browser blocked the sign-in window. Allow popups for this site and try again.',
-    'auth/popup-closed-by-user': 'The sign-in window was closed before finishing.',
-    'auth/cancelled-popup-request': 'The sign-in window was closed before finishing.',
+    'auth/popup-closed-by-user': 'The Google sign-in window closed before finishing. Please try again.',
+    'auth/cancelled-popup-request': 'The Google sign-in window closed before finishing. Please try again.',
     'auth/network-request-failed': 'Couldn’t reach the sign-in service. Check your connection.',
     'auth/invalid-email': 'That email address doesn’t look right.',
     'auth/missing-email': 'Enter your email address.',
@@ -83,6 +84,12 @@ export function prepare() {
 function wireAuth() {
   if (wired) return;
   wired = true;
+  // Firebase bug (firebase-js-sdk#10407): when a popup sign-in finishes after the SDK has already
+  // reported the popup as closed, the SDK throws this internal assertion as an unhandled rejection.
+  // The sign-in itself succeeded (onAuthStateChanged gets the user), so keep it out of the console.
+  window.addEventListener('unhandledrejection', (e) => {
+    if (/Pending promise was never set/.test(String(e.reason?.message || ''))) e.preventDefault();
+  });
   // Another device deleted this account (its data vanished from the server): sign out here too.
   bus.on('sync:account-gone', () => {
     if (state.status === 'signed-in' && !deleting) leaveDeletedAccount();
@@ -102,7 +109,7 @@ function wireAuth() {
       return;
     }
     save(FLAG, true);
-    set({ status: 'signed-in', user: publicUser(user), error: null, linkSentTo: null, needEmail: false });
+    set({ status: 'signed-in', user: publicUser(user), error: null, linkSentTo: null, needEmail: false, finishing: false });
     if (load(PENDING_DELETE, null) === user.uid) {
       // Deletion is waiting for the emailed confirmation link. Don't sync an account that's being
       // deleted; finish only once the link has signed this user in again.
@@ -143,8 +150,34 @@ const googleProvider = () => {
   return p;
 };
 
+// How long to keep waiting for a Google sign-in after Firebase reports the popup as closed.
+const POPUP_GRACE_MS = 20000;
+let googleAttempt = 0; // bumped per tap, so a superseded attempt can't show a stale error
+
+/** Resolves with the signed-in user as soon as there is one, or null after `ms`. */
+function waitForUser(ms) {
+  return new Promise((resolve) => {
+    if (fb?.auth?.currentUser) {
+      resolve(fb.auth.currentUser);
+      return;
+    }
+    let unsubscribe = () => {};
+    const timer = setTimeout(() => {
+      unsubscribe();
+      resolve(null);
+    }, ms);
+    unsubscribe = fb.A.onAuthStateChanged(fb.auth, (user) => {
+      if (!user) return;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(user);
+    });
+  });
+}
+
 export async function signInWithGoogle() {
-  set({ error: null });
+  const attempt = ++googleAttempt;
+  set({ error: null, finishing: false });
   // Open the popup in the same tick as the click when the SDK is ready (browsers block late popups).
   const ready = firebaseIfReady();
   try {
@@ -153,12 +186,31 @@ export async function signInWithGoogle() {
         fb = ready;
         wireAuth();
       }
-      await fb.A.signInWithPopup(fb.auth, googleProvider());
     } else {
       await ensureFirebase();
-      await fb.A.signInWithPopup(fb.auth, googleProvider());
     }
+    await fb.A.signInWithPopup(fb.auth, googleProvider());
   } catch (err) {
+    // A newer tap replaced this attempt (its popup cancels this one), or sign-in landed anyway.
+    if (attempt !== googleAttempt || state.status === 'signed-in') return;
+    const code = err?.code || '';
+    if (code === 'auth/popup-blocked' && !ready) {
+      // The first tap had to load the SDK first, so the browser no longer counted the popup as
+      // coming from the tap. It's loaded now, and the next tap opens the popup right away.
+      set({ error: 'The sign-in window couldn’t open yet. Tap “Continue with Google” again. If nothing opens, allow pop-ups for this site.' });
+      return;
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      // On iPhone and iPad Safari the popup closes itself after Google sign-in, and the SDK reports
+      // that as "closed by user" if finishing the sign-in takes longer than its 8-second grace
+      // (firebase-js-sdk#10407), even though the sign-in then completes. Wait for it before
+      // showing an error.
+      set({ finishing: true });
+      const user = await waitForUser(POPUP_GRACE_MS);
+      if (attempt !== googleAttempt) return;
+      set(user ? { finishing: false } : { finishing: false, error: 'Google sign-in didn’t finish. Try again, or use “Email me a link” instead.' });
+      return;
+    }
     set({ error: friendlyError(err) });
   }
 }

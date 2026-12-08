@@ -175,5 +175,6 @@ src/audio/            Web Audio synthesis
 - **Port 5173 is in use:** start on another port with `PORT=5174 npm start` (PowerShell: `$env:PORT=5174; npm start`), then add that new origin, for example `http://localhost:5174`, to the Authorized JavaScript origins.
 - **Calendar shows nothing after a while:** the token expired. Click Connect again.
 - **Sync says the rules aren't published (`permission-denied`):** publish `firestore.rules` under Firestore Database → Rules.
+- **"Finishing Google sign-in…" after the Google window closes (iPhone/iPad):** Safari can take several seconds to finish the sign-in after the popup closes. The Firebase SDK reports that as "closed by user" ([firebase-js-sdk#10407](https://github.com/firebase/firebase-js-sdk/issues/10407)), so Aura waits up to 20 seconds for the sign-in to land before showing an error.
 - **`auth/unauthorized-domain` when signing in:** add the site's domain under Authentication → Settings → Authorized domains.
 - **Sign-in emails stop arriving:** the Spark plan sends only 5 sign-in links per day per project. Use Google sign-in or upgrade to Blaze.

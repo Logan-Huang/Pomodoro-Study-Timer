@@ -97,6 +97,9 @@ function view(a, sync, emailDraft) {
   }
 
   // Signed out (or error): sign-in options.
+  const finishing = a.finishing
+    ? `<p class="acct-busy" role="status"><span class="acct-spinner" aria-hidden="true"></span>Finishing Google sign-in…</p>`
+    : '';
   return `${head}
     <p class="acct-lede">Sign in to sync your tasks, stats, settings and running timer across your devices. It’s optional: Aura works fully without an account. Anything already on this device is added to your account.</p>
     <button class="btn btn--block acct-google" type="button" data-act="google">${icon('google', { size: 17 })}<span>Continue with Google</span></button>
@@ -104,7 +107,7 @@ function view(a, sync, emailDraft) {
     <form class="acct-email" data-form="email">
       <input class="input" type="email" name="email" autocomplete="email" required placeholder="you@example.com" aria-label="Email address" value="${esc(emailDraft)}">
       <button class="btn btn--primary" type="submit"><span>Email me a link</span></button>
-    </form>${err}${LEGAL}`;
+    </form>${finishing}${err}${LEGAL}`;
 }
 
 /** Arms a button so the action needs a second click within a few seconds. */
