@@ -1,4 +1,4 @@
-// Shader assembly. Rendering is two passes so every program stays small enough to compile quickly
+// Shader assembly. Each frame is two passes, and every program is small so it compiles quickly
 // (Windows D3D compiles of one giant shader took up to a minute):
 //   1. SKY programs: the living sky for the time of day -> an offscreen texture at half resolution
 //      (rgb sqrt-encoded, alpha = clear-sky fraction; see SKY_MAIN). Two halves built from the same
@@ -8,11 +8,11 @@
 //      sunrise / sunset to noon (glow, corona, crepuscular rays, and four cloud kinds: cirrus,
 //      altocumulus fields, billowed cumulus heaps, twilight stratus). The runtime blends the two
 //      through blue hour.
-//   2. SCENE program (one per theme): reads the sky texture through skyColor() (which adds the
-//      full-resolution stars, shooting stars and sun disc, hidden behind the sky's clouds), paints
-//      the nature scene over it, then applies the shared post (readability shade behind the timer,
-//      pulse ring, vignette, tone map, dither).
-// Scenes live in ./scenes/*.js.
+//   2. The FRAME program: reads the sky texture through skyColor() (which adds the full-resolution
+//      stars, shooting stars and sun disc, hidden behind the sky's clouds), puts the scenery over it,
+//      then applies the shared post (readability shade behind the timer, pulse ring, vignette, tone
+//      map, dither). There are two of these: sky only, and the one that relights a painted scene
+//      (paint/composite.js). The scenery itself is not a shader: see paint/ and paintings/.
 
 export const VERT = `
 attribute vec2 a_pos;
@@ -671,15 +671,11 @@ vec3 skyColor(vec2 uv) {
 }
 `;
 
-const SCENE_MAIN = `
-uniform float u_alpha;
-
-void main() {
-  vec2 uv = gl_FragCoord.xy / u_res;
+// Shared finish for everything drawn to the screen: readability shade behind the timer, the
+// completion pulse, vignette, tone map, dither.
+const POST = `
+vec3 fx_post(vec3 col, vec2 uv) {
   float aspect = u_res.x / u_res.y;
-  float t = u_time;
-
-  vec3 col = sceneColor(uv, skyColor(uv));
 
   // Daylight readability: behind the timer, bright values are eased down (a local highlight
   // compression over a wide, soft area) so white digits stay legible; mid and dark values are left
@@ -705,10 +701,18 @@ void main() {
   // Gentle filmic tone mapping, then dither to kill banding.
   col = 1.0 - exp(-max(col, 0.0) * 1.35);
   col = pow(col, vec3(0.96));
-  float dn = hash21(gl_FragCoord.xy + fract(t) * 91.7) + hash21(gl_FragCoord.yx * 1.31 + 7.7);
+  float dn = hash21(gl_FragCoord.xy + fract(u_time) * 91.7) + hash21(gl_FragCoord.yx * 1.31 + 7.7);
   col += (dn - 1.0) / 255.0 * 1.5;
+  return max(col, 0.0);
+}
+`;
 
-  gl_FragColor = vec4(max(col, 0.0), u_alpha);
+const SCENE_MAIN = `
+uniform float u_alpha;
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_res;
+  gl_FragColor = vec4(fx_post(sceneColor(uv, skyColor(uv)), uv), u_alpha);
 }
 `;
 
@@ -729,10 +733,22 @@ export function skyLitWeight(sunElev) {
   return k * k * (3 - 2 * k);
 }
 
+/** The frame program's scene when there is no scenery: just the sky. */
+export const SKY_ONLY_GLSL = 'vec3 sceneColor(vec2 uv, vec3 sky) { return sky; }\n';
+
 /**
- * Pass 2: one scene over the sky texture, plus post.
- * @param {string} sceneGlsl helpers + one scene + `vec3 sceneColor(vec2 uv, vec3 sky)`
+ * Pass 2: the frame program: a scene over the sky texture, plus post.
+ * @param {string} sceneGlsl must define `vec3 sceneColor(vec2 uv, vec3 sky)`
  */
 export function buildSceneShader(sceneGlsl) {
-  return HEADER + NOISE + TEX_SKY + sceneGlsl + SCENE_MAIN;
+  return HEADER + NOISE + TEX_SKY + sceneGlsl + POST + SCENE_MAIN;
+}
+
+/**
+ * A program for sprites drawn over the finished frame (paint/engine.js): the shared uniforms,
+ * noise, the sky texture and the post, around the given lighting and main().
+ */
+export function buildSpriteShader(lightGlsl, mainGlsl) {
+  return `${HEADER}${NOISE}uniform sampler2D u_skyTex;
+${lightGlsl}${POST}${mainGlsl}`;
 }

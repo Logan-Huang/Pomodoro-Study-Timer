@@ -1,5 +1,5 @@
 // Aura themes: palettes per theme and per phase kind (focus / break / idle), plus the nature
-// scene painted under the sky (scenes/*.js), how strongly the aurora shows over it (0..1), and
+// scene painted under the sky (paintings/*.js), how strongly the aurora shows over it (0..1), and
 // the particle weather drifting over it.
 
 const pal = (accent, accent2, accent3, bg) => ({ accent, accent2, accent3, bg });

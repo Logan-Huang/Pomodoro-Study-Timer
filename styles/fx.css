@@ -14,7 +14,8 @@
 /* Vignette over the scenery (under the weather), following html[data-tod]. Two layers crossfade:
    ::before frames night with deep, cool edges and a faint accent glow from the top; ::after is
    the day version, which only deepens the far corners toward blue (never grey) so bright scenes
-   stay airy. Dawn and dusk mix the two. */
+   stay airy, plus a soft shade along the bottom edge, where the hint and the footer links sit over
+   the scene's sunlit foreground. Dawn and dusk mix the two. */
 .vignette {
   position: fixed;
   inset: 0;
@@ -40,7 +41,8 @@
   opacity: 0;
   background:
     radial-gradient(120% 80% at 50% -12%, color-mix(in srgb, var(--accent) 4%, transparent), transparent 50%),
-    radial-gradient(ellipse at 50% 44%, transparent 58%, rgba(16, 30, 64, 0.1) 80%, rgba(10, 22, 52, 0.26) 100%);
+    radial-gradient(ellipse at 50% 44%, transparent 58%, rgba(16, 30, 64, 0.1) 80%, rgba(10, 22, 52, 0.26) 100%),
+    linear-gradient(to top, rgba(8, 16, 38, 0.34), rgba(8, 16, 38, 0.14) 10%, transparent 24%);
 }
 
 html[data-tod="day"] .vignette::before { opacity: 0; }

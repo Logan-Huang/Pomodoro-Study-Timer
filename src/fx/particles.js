@@ -81,16 +81,17 @@ const per = (A, n, lo, hi) => clamp(Math.round(n * Math.pow(A / 2073600, 0.4)), 
 
 // Where each theme's landscape puts things (fractions of the viewport height, from the top): the band
 // its mist lies in, where the foreground ground starts, and how strong each part of the weather is.
-// frame: how far in from each side (fraction of the width) the scene's nearest framing trees and
-// plants reach; the mist lies beyond them, so it keeps clear of that margin instead of smearing
-// across their silhouettes.
+// frame: how far in from the left and the right (fractions of the width) the scene's nearest framing
+// trees, rocks and plants reach at the mist's height; the mist lies beyond them, so it keeps clear of
+// those margins instead of smearing across their silhouettes.
+const NO_FRAME = [0, 0];
 const SITES = {
-  aurora: { mist: [0.69, 0.82], mistA: 1, frame: 0.2, ground: 0.88, snow: 1, drift: 0.45, diamond: 0.3 },
-  midnight: { mist: [0.71, 0.84], mistA: 0.95, frame: 0.15, ground: 0.8, snow: 0.8, drift: 1.25, diamond: 1 },
-  forest: { mist: [0.58, 0.86], mistA: 1, frame: 0.2 },
-  sakura: { mist: [0.7, 0.86], mistA: 0.8, frame: 0.1 },
-  sunset: { mist: [0.71, 0.87], mistA: 0.85, frame: 0.18, ground: 0.86, warm: 1 },
-  ocean: { mist: [0.62, 0.79], mistA: 0.85, sea: 0.695 },
+  aurora: { mist: [0.58, 0.73], mistA: 1, frame: [0.15, 0.32], ground: 0.86, snow: 1, drift: 0.45, diamond: 0.3 },
+  midnight: { mist: [0.5, 0.62], mistA: 0.95, frame: [0.02, 0.2], ground: 0.76, snow: 0.8, drift: 1.25, diamond: 1 },
+  forest: { mist: [0.54, 0.7], mistA: 1, frame: [0.13, 0.28] },
+  sakura: { mist: [0.64, 0.74], mistA: 0.8, frame: [0.19, 0.03] },
+  sunset: { mist: [0.74, 0.87], mistA: 0.85, frame: [0.3, 0.29], ground: 0.86, warm: 1 },
+  ocean: { mist: [0.64, 0.74], mistA: 0.85, frame: [0.3, 0], sea: 0.69 },
 };
 
 // Light falling on the air: cool dim moonlight -> neutral daylight, warmed by a low sun.
@@ -1272,7 +1273,8 @@ export function initParticles(canvas) {
       const [y0, y1] = site.mist;
       p.y = h * mix(y0, y1, clamp(z * 0.75 + Math.random() * 0.25, 0, 1));
       // (narrower where the scene has framing trees at its sides, so drifts fit between them)
-      p.wd = w * mix(0.3, 0.7, z) * rand(0.8, 1.2) * (1 - 1.6 * (site.frame || 0));
+      const fr = site.frame || NO_FRAME;
+      p.wd = w * mix(0.3, 0.7, z) * rand(0.8, 1.2) * (1 - 0.8 * (fr[0] + fr[1]));
       p.ht = h * mix(0.07, 0.17, z) * rand(0.8, 1.2);
       p.x = anywhere ? rand(-0.2 * w, 1.2 * w) : -p.wd * 0.55 - rand(0, 0.3 * w);
       p.wx = mix(3, 13, z);
@@ -1293,8 +1295,8 @@ export function initParticles(canvas) {
         const x = p.x + parX * pz;
         const y = p.y + parY * pz;
         // A drift fades out as its end reaches the framing trees at either side.
-        const fr = site.frame || 0;
-        const edge = fr > 0 ? clamp((x - p.wd * 0.4 - (fr - 0.1) * w) / (0.1 * w), 0, 1) * clamp(((1.1 - fr) * w - x - p.wd * 0.4) / (0.1 * w), 0, 1) : 1;
+        const fr = site.frame || NO_FRAME;
+        const edge = (fr[0] > 0 ? clamp((x - p.wd * 0.4 - (fr[0] - 0.1) * w) / (0.1 * w), 0, 1) : 1) * (fr[1] > 0 ? clamp(((1.1 - fr[1]) * w - x - p.wd * 0.4) / (0.1 * w), 0, 1) : 1);
         // backlit by a low sun, the mist glows
         const a = s * edge * p.a * (0.75 + 0.25 * noise1(clock * 0.03 + p.seed)) * (1 + 1.2 * F.gold * F.sunUp * toSun(x, y)) * calm(x, y, 0.45);
         if (a < 0.004) continue;

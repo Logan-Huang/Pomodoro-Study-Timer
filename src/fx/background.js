@@ -1,20 +1,24 @@
-// Living night sky + per-theme nature scenery, rendered in two WebGL passes (see shader.js):
-// the sky into an offscreen texture, then the active scene program over it. The sky pass is two
-// small programs (night sky, sunlit sky): whichever the sun's height needs is drawn, and through
-// blue hour both, blended by the sunlit sky's weight.
+// Living sky + per-theme nature scenery, in two WebGL passes per frame (see shader.js): the sky into
+// an offscreen texture (two small programs, night sky and sunlit sky: whichever the sun's height
+// needs is drawn, and through blue hour both, blended by the sunlit sky's weight), then one frame
+// program over it.
 //
-// Scene programs are big, and a first-time compile on Windows (D3D) can take many seconds, so they
-// compile in the background (KHR_parallel_shader_compile) while the plain sky shows, then fade in.
-// Only the sky half needed now compiles at startup; the other follows once the scene is up.
-// Browsers cache compiled programs on disk, so later loads are near-instant; once the active scene
-// is up we quietly pre-compile the others so switching themes is instant too.
+// The scenery is painted, not computed: each scene is a painting (paintings/*.js) baked once out of
+// brush dabs into three material textures (paint/engine.js; the dabs are generated in a worker, so
+// a detailed painting never stalls the page), and the frame program only relights that bake for the
+// time of day (paint/composite.js). So the per-frame cost is small and the same for every scene,
+// there is nothing big to compile, and a theme's painting is loaded only when it is first shown.
+// While a painting loads and bakes, the plain sky shows; then the scene fades in.
 //
 // Resolution adapts both ways: it steps down on slow frames, and where the GPU can be timed it may
-// step up once (see BOOST_*) toward native resolution on big high-DPR screens.
+// step up once (see BOOST_*) toward native resolution on big high-DPR screens. A painted scene is
+// re-baked at the new size (the old bake keeps showing meanwhile).
 
-import { VERT, buildSkyShader, buildSceneShader, skyLitWeight } from './shader.js';
+import { VERT, buildSkyShader, buildSceneShader, skyLitWeight, SKY_ONLY_GLSL } from './shader.js';
 import { lightAt, hourFor } from './timeofday.js';
-import { SCENE_KEYS, sceneKey, sceneSource } from './scenes/index.js';
+import { createPaintEngine, setLook } from './paint/engine.js';
+import { PAINT_LIGHT, PAINT_SCENE, PAINT_UNIFORMS } from './paint/composite.js';
+import { sceneKey, loadPainting } from './paintings/index.js';
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -57,14 +61,14 @@ const BOOST_DPR = 3;
 const BOOST_SHARE = 0.2;
 const BOOST_MAX_MS = 3.5;
 const BOOST_SAMPLES = 90;
-const REVEAL_MS = 1600; // fade-in when a scene finishes compiling after it was requested
-const WARM_DELAY_MS = 8000; // wait after the active scene is up before pre-compiling the others
+const REVEAL_MS = 1600; // fade-in when a scene becomes ready after it was requested
 const POLL_MS = 120;
+const SKY_INTERVAL_MS = 30; // the sky drifts slowly: redraw its texture ~30 times a second, not every frame
+const BAKE_SLICE_MS = 7; // main-thread time a frame may spend painting a scene's bake
 
 /**
  * @param {HTMLCanvasElement} canvas
- * @param {{ preserveDrawingBuffer?: boolean, onError?: (err: Error) => void, warm?: boolean }} [options]
- *   warm: false skips background pre-compiling of the other scenes (previews).
+ * @param {{ preserveDrawingBuffer?: boolean, onError?: (err: Error) => void }} [options]
  */
 export function initBackground(canvas, options = {}) {
   if (!canvas) {
@@ -81,7 +85,9 @@ export function initBackground(canvas, options = {}) {
   let skyFbo = null;
   let skyNight = null; // the sky pass is two programs: night sky and sunlit sky (see shader.js)
   let skyLit = null;
-  const scenes = new Map(); // scene key ('none' = sky only) -> program entry
+  const scenes = new Map(); // scene key ('none' = sky only) -> program entry, or a painted scene
+  let paint = null; // paint engine (painted scenes: baked once, relit per frame; see paint/)
+  let paintProg = null; // the one frame shader all painted scenes share
   let destroyed = false;
   let enabled = true;
   let reduced = root.dataset.reducedMotion === 'true';
@@ -89,13 +95,13 @@ export function initBackground(canvas, options = {}) {
   let rafId = 0;
   let stillPending = false;
   let pollTimer = 0;
-  let warmTimer = 0;
   let lastTs = 0;
   let simTime = Math.random() * 100;
   let width = 1; // scene pass = canvas size
   let height = 1;
   let skyW = 1; // sky pass = offscreen texture size
   let skyH = 1;
+  let skyAt = 0; // when the sky texture was last drawn (0 = must draw)
   let quality = 1; // adaptive resolution multiplier for the scene pass
   let slowFrames = 0;
   let frameAvg = 16.7;
@@ -191,16 +197,94 @@ export function initBackground(canvas, options = {}) {
     return true;
   }
 
+  // The entry for a scene key: the sky-only frame program for 'none' (and for every key where
+  // painted scenes cannot run), or a painted scene, whose painting starts loading here.
   function sceneProgram(key) {
     let entry = scenes.get(key);
     if (!entry && gl && !contextLost) {
-      entry = createProgram(buildSceneShader(sceneSource(key)), SCENE_UNIFORMS);
+      if (key === 'none' || !paint) {
+        entry = scenes.get('none') || createProgram(buildSceneShader(SKY_ONLY_GLSL), SCENE_UNIFORMS);
+      } else {
+        if (!paintProg) paintProg = createProgram(buildSceneShader(PAINT_LIGHT + PAINT_SCENE), [...SCENE_UNIFORMS, ...PAINT_UNIFORMS]);
+        const e = { painted: true, painting: null, prog: paintProg, bake: null, job: null, failed: false, error: null };
+        loadPainting(key).then((p) => {
+          e.painting = p;
+        }, (err) => {
+          e.failed = true;
+          e.error = err instanceof Error ? err : new Error(String(err));
+        });
+        entry = e;
+      }
       scenes.set(key, entry);
     }
     return entry;
   }
 
+  // A scene can be shown: its program is compiled and, for a painted scene, its painting is loaded
+  // and its bake exists.
+  // Advances a pending bake by a slice (all of it when forced or when no frame loop is running).
+  function sceneReady(entry, force = false) {
+    if (!entry) return false;
+    if (!entry.painted) return poll(entry, force);
+    if (entry.failed || !entry.painting) return false;
+    if (!poll(entry.prog, force)) {
+      if (entry.prog.failed) {
+        entry.failed = true;
+        entry.error = entry.prog.error;
+      }
+      return false;
+    }
+    if (entry.bake && entry.bake.w === width && entry.bake.h === height) return true;
+    if (!entry.job || entry.job.w !== width || entry.job.h !== height) {
+      if (entry.job) entry.job.cancel();
+      entry.job = paint.bake(entry.painting, width, height);
+    }
+    if (entry.job.step(force || !isAnimating() ? Infinity : BAKE_SLICE_MS)) {
+      if (entry.job.failed) {
+        entry.failed = true;
+        entry.error = entry.job.failed;
+      } else {
+        paint.free(entry.bake);
+        entry.bake = entry.job.result;
+        root.dataset.sceneDabs = String(entry.job.dabs);
+        root.dataset.sceneBakeMs = entry.job.ms.toFixed(1);
+        root.dataset.sceneBakeVia = entry.job.via;
+      }
+      entry.job = null;
+    }
+    // (While a new size paints, the bake at the old size keeps showing.)
+    return !!entry.bake;
+  }
+
+  // Can be drawn right now, without doing any work.
+  function drawable(entry) {
+    if (!entry) return false;
+    return entry.painted ? !!entry.bake && entry.prog.ready : entry.ready;
+  }
+
+  // Frees the bakes of painted scenes that are neither showing nor about to.
+  function freeIdleBakes() {
+    for (const [key, e] of scenes) {
+      if (!e.painted || key === scene || key === sceneWanted || (key === scenePrev && sceneDur > 0)) continue;
+      if (e.job) {
+        e.job.cancel();
+        e.job = null;
+      }
+      if (e.bake) {
+        paint.free(e.bake);
+        e.bake = null;
+      }
+    }
+  }
+
+  function bindQuad() {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  }
+
   function setupTarget() {
+    skyAt = 0;
     if (!skyTex) skyTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, skyTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, skyW, skyH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -229,6 +313,9 @@ export function initBackground(canvas, options = {}) {
     skyTex = null;
     skyFbo = null;
     scenes.clear();
+    paintProg = null;
+    if (paint) paint.destroy();
+    paint = null;
     // Sky programs are created on first use (see skyProgram), so only the half the time of day
     // needs compiles at startup, and first in the queue (the time of day itself arrives just after
     // init, so the local clock picks it); the other follows once the scene is up.
@@ -237,13 +324,19 @@ export function initBackground(canvas, options = {}) {
     try {
       skyProgram(skyLitWeight(lightAt(hourFor('auto')).elevation) > 0.5, true);
     } catch { /* created on first draw instead */ }
-    sceneProgram('none');
-    if (sceneWanted !== 'none') sceneProgram(sceneWanted);
     buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    bindQuad();
+    try {
+      paint = createPaintEngine(gl, bindQuad, [...SKY_UNIFORMS, 'u_pulse', 'u_center']);
+    } catch (err) {
+      console.warn('[fx] painted scenes unavailable:', err);
+      paint = null;
+    }
+    bindQuad();
+    sceneProgram('none');
+    if (sceneWanted !== 'none') sceneProgram(sceneWanted);
     setupTarget();
     gl.viewport(0, 0, width, height);
     watchCompiles();
@@ -278,13 +371,12 @@ export function initBackground(canvas, options = {}) {
   function settleScene(now) {
     if (sceneWanted === scene) return;
     const entry = sceneProgram(sceneWanted);
-    if (poll(entry)) {
+    if (sceneReady(entry)) {
       startTransition(sceneWanted, sceneWantedMs, now);
       resolveWaiters();
       // Now the other half of the sky, so blue hour can blend them whenever it comes.
       skyProgram(false, true);
       skyProgram(true, true);
-      scheduleWarm();
     } else if (entry && entry.failed) {
       console.warn(`[fx] scene "${sceneWanted}" unavailable:`, entry.error?.message);
       report(entry.error);
@@ -362,34 +454,6 @@ export function initBackground(canvas, options = {}) {
       }
     }
     if (!allOk || sceneWanted !== scene) pollTimer = setTimeout(watchCompiles, POLL_MS);
-  }
-
-  // After the active scene is up, compile the rest one by one so theme switches are instant later.
-  let warming = false;
-  function scheduleWarm() {
-    if (options.warm === false || !parallel || warmTimer || warming) return;
-    warmTimer = setTimeout(() => {
-      warmTimer = 0;
-      warming = true;
-      warmNext();
-    }, WARM_DELAY_MS);
-  }
-
-  function warmNext() {
-    if (destroyed || contextLost || !gl) {
-      warming = false;
-      return;
-    }
-    const busy = [...scenes.values()].some((e) => !e.ready && !e.failed && !poll(e));
-    if (!busy) {
-      const next = SCENE_KEYS.find((k) => !scenes.has(k));
-      if (!next) {
-        warming = false;
-        return;
-      }
-      sceneProgram(next);
-    }
-    setTimeout(warmNext, 400);
   }
 
   /* ---------- sizing & helpers ---------- */
@@ -528,15 +592,43 @@ export function initBackground(canvas, options = {}) {
     gl.uniform2f(u.u_ring, ring[0], ring[1]);
   }
 
-  function drawScene(entry, alpha, c, e, a) {
-    const u = entry.uni;
-    gl.useProgram(entry.program);
+  function drawScene(entry, alpha, c, e, a, force) {
+    const pe = entry.painted ? entry.prog : entry;
+    const u = pe.uni;
+    gl.useProgram(pe.program);
     setShared(u, c, e, a, width, height);
     gl.uniform1f(u.u_pulse, pulse);
     gl.uniform2f(u.u_center, pulseCenter[0], pulseCenter[1]);
     gl.uniform1i(u.u_skyTex, 0);
     gl.uniform1f(u.u_alpha, alpha);
+    if (!entry.painted) {
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return;
+    }
+    // A painted scene: its bake on texture units 1-3, relit by the shared frame shader, then its
+    // few moving sprites.
+    const b = entry.bake;
+    for (let i = 0; i < 3; i++) {
+      gl.activeTexture(gl.TEXTURE1 + i);
+      gl.bindTexture(gl.TEXTURE_2D, b.tex[i]);
+    }
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, b.sum || b.tex[0]);
+    gl.activeTexture(gl.TEXTURE0);
+    setLook(gl, u, b.look, width / height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (entry.painting.animate) {
+      const light = { day: tod.day, golden: tod.golden, elevation: tod.sunElev, sun: [tod.sunX, tod.sunY], dawn: tod.dawn > 0.5, hour: tod.tod, night: 1 - clamp((tod.day - 0.2) / 0.5, 0, 1), energy: e };
+      paint.sprites(entry.painting, b, alpha, (su) => {
+        setShared(su, c, e, a, width, height);
+        gl.uniform1f(su.u_pulse, pulse);
+        gl.uniform2f(su.u_center, pulseCenter[0], pulseCenter[1]);
+      }, simTime, light, width, height, force);
+      if (alpha < 1) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      }
+    }
   }
 
   /* ---------- GPU timing (boost) ---------- */
@@ -624,7 +716,8 @@ export function initBackground(canvas, options = {}) {
     }
     settleScene(now);
     const cur = scenes.get(scene);
-    if (!poll(cur)) return;
+    if (!sceneReady(cur, force)) return;
+    if (sceneDur === 0) freeIdleBakes();
     const c = currentColors(now);
     const e = currentEnergy(now);
     const a = currentAurora(now);
@@ -635,20 +728,26 @@ export function initBackground(canvas, options = {}) {
 
     // Pass 1: sky -> texture. Through blue hour the sunlit sky is blended over the night sky by its
     // weight (the alpha, the clear-sky fraction, blends with it to 1 - weight * cloud cover).
-    const q = timed ? timerBegin() : null;
-    const sk = skyNeeds();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, skyFbo);
-    gl.viewport(0, 0, skyW, skyH);
-    gl.disable(gl.BLEND);
-    if (sk.night) drawSky(skyNight, c, e, a);
-    if (sk.lit) {
-      if (sk.night) {
-        gl.enable(gl.BLEND);
-        gl.blendColor(0, 0, 0, sk.w);
-        gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
-      }
-      drawSky(skyLit, c, e, a);
+    // (In the animation loop the sky texture is only refreshed every SKY_INTERVAL_MS; stills and
+    // previews always draw it.)
+    const skyDue = !timed || !skyAt || now - skyAt >= SKY_INTERVAL_MS;
+    const q = timed && skyDue ? timerBegin() : null;
+    if (skyDue) {
+      skyAt = now || 1;
+      const sk = skyNeeds();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, skyFbo);
+      gl.viewport(0, 0, skyW, skyH);
       gl.disable(gl.BLEND);
+      if (sk.night) drawSky(skyNight, c, e, a);
+      if (sk.lit) {
+        if (sk.night) {
+          gl.enable(gl.BLEND);
+          gl.blendColor(0, 0, 0, sk.w);
+          gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+        }
+        drawSky(skyLit, c, e, a);
+        gl.disable(gl.BLEND);
+      }
     }
     if (q) {
       gl.endQuery(timer.ext.TIME_ELAPSED_EXT);
@@ -662,14 +761,14 @@ export function initBackground(canvas, options = {}) {
     gl.bindTexture(gl.TEXTURE_2D, skyTex);
     const mix = currentSceneMix(now);
     const prev = scenes.get(scenePrev);
-    if (mix < 1 && scenePrev !== scene && poll(prev)) {
-      drawScene(prev, 1, c, e, a);
+    if (mix < 1 && scenePrev !== scene && drawable(prev)) {
+      drawScene(prev, 1, c, e, a, force);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      drawScene(cur, mix, c, e, a);
+      drawScene(cur, mix, c, e, a, force);
       gl.disable(gl.BLEND);
     } else {
-      drawScene(cur, 1, c, e, a);
+      drawScene(cur, 1, c, e, a, force);
     }
     if (q) {
       gl.endQuery(timer.ext.TIME_ELAPSED_EXT);
@@ -841,7 +940,7 @@ export function initBackground(canvas, options = {}) {
       if (next === sceneWanted) return;
       sceneWanted = next;
       const entry = sceneProgram(next);
-      const ready = poll(entry);
+      const ready = entry && entry.painted ? drawable(entry) && entry.bake.w === width && entry.bake.h === height : poll(entry);
       sceneWantedMs = ready ? ms : Math.max(ms, REVEAL_MS);
       if (ready) {
         startTransition(next, ms);
@@ -929,7 +1028,6 @@ export function initBackground(canvas, options = {}) {
       stopLoop();
       clearTimeout(resizeTimer);
       clearTimeout(pollTimer);
-      clearTimeout(warmTimer);
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
       window.removeEventListener('resize', onResize);
@@ -939,7 +1037,14 @@ export function initBackground(canvas, options = {}) {
         if (gl) {
           if (skyNight) gl.deleteProgram(skyNight.program);
           if (skyLit) gl.deleteProgram(skyLit.program);
-          for (const e of scenes.values()) gl.deleteProgram(e.program);
+          for (const e of new Set(scenes.values())) {
+            if (e.painted) {
+              if (e.job) e.job.cancel();
+              paint.free(e.bake);
+            } else gl.deleteProgram(e.program);
+          }
+          if (paintProg) gl.deleteProgram(paintProg.program);
+          if (paint) paint.destroy();
           if (buffer) gl.deleteBuffer(buffer);
           if (skyTex) gl.deleteTexture(skyTex);
           if (skyFbo) gl.deleteFramebuffer(skyFbo);
